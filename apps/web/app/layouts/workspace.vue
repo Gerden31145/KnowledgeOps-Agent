@@ -40,7 +40,7 @@ const navigation = [{ label: '学习计划', to: '/app/plan' }]
 </script>
 
 <template>
-  <div class="min-h-screen bg-canvas text-ink">
+  <div class="flex min-h-screen flex-col bg-canvas text-ink">
     <a
       class="fixed top-3 left-3 z-50 min-h-11 -translate-y-24 rounded-full border border-ink bg-canvas px-6 py-3 font-mono text-caption tracking-label uppercase transition-transform focus:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-link"
       href="#workspace-content"
@@ -95,9 +95,11 @@ const navigation = [{ label: '学习计划', to: '/app/plan' }]
 
     <main
       id="workspace-content"
-      class="mx-auto min-h-[calc(100svh-8rem)] max-w-7xl px-4 py-8 sm:px-6 md:py-10 lg:px-10"
+      class="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 md:py-10 lg:px-10"
     >
       <slot />
     </main>
+
+    <SiteFooter />
   </div>
 </template>
