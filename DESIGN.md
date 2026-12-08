@@ -208,6 +208,8 @@ components:
 
 以下用户已确认规则优先于本文其余参考设计：全站标题与正文使用无衬线字体，正文采用系统 UI 字体栈（含 Noto Sans SC、Microsoft YaHei 回退），不再使用 Cormorant Garamond、EB Garamond 或中文衬线字体；代码、路径等技术内容保留等宽字体。任务路线卡片使用 8px 轻微圆角；学习计划概况不展示进度条，保留已完成任务数量及路线圆点状态。其他颜色、间距与交互约束继续沿用。
 
+M9 计划集合沿用任务路线的边框、8px 圆角和表面色，不新增阴影或另一套卡片视觉。桌面以双列展示计划，390px 下保持单列；卡片显示目标、状态、截止日期、每周投入和完成任务数，当前任务使用文字状态而不是新增进度条。“新建学习计划”是明确的全局行动，生成中/失败目标与已生成计划分组展示，已取消计划放入历史区。所有计划入口和按钮保留 44px 触控目标、键盘焦点、长标题换行及移动端无横向溢出。
+
 ## Overview
 
 Bugatti's marketing surface is the most austere interface in luxury automotive: a near-pure black canvas (`{colors.canvas}` — #000000) holding white uppercase **letterspaced** display type and full-bleed automotive photography. The system has no accent color, no surface card decoration, no shadows, no gradients, no chrome — only **photography, typography, and the brand wordmark**. Every other luxury auto site in this category (BMW M, Aston Martin, Lamborghini) uses some form of accent color or signature element; Bugatti uses nothing. The empty space, the photograph, and the precisely-tracked Bugatti Display headline ARE the brand.

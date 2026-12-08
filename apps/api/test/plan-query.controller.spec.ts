@@ -26,21 +26,24 @@ describe('PlanQueryController', () => {
     const today = { plan: null, tasks: [] } satisfies TodayTasksResponse
     const task = { id: ids.task } as TaskDetailResponse
     const getPlan = vi.fn().mockResolvedValue(plan)
+    const getPlans = vi.fn().mockResolvedValue({ plans: [], resumableGoals: [] })
     const getToday = vi.fn().mockResolvedValue(today)
     const getTask = vi.fn().mockResolvedValue(task)
     const controller = new PlanQueryController(
-      { getPlan, getToday, getTask } as unknown as PlanQueryService,
+      { getPlan, getPlans, getToday, getTask } as unknown as PlanQueryService,
       actor,
     )
 
     // Response schemas are separately tested; use complete parseable values at repository boundaries.
     getPlan.mockRejectedValueOnce(new PlanNotFoundError())
     await expect(controller.getPlan(ids.plan)).rejects.toBeInstanceOf(NotFoundException)
+    await expect(controller.getPlans()).resolves.toEqual({ plans: [], resumableGoals: [] })
     await expect(controller.getToday()).resolves.toEqual(today)
     getTask.mockRejectedValueOnce(new PlanNotFoundError())
     await expect(controller.getTask(ids.task)).rejects.toBeInstanceOf(NotFoundException)
 
     expect(getPlan).toHaveBeenCalledWith(ids.plan, actor.userId)
+    expect(getPlans).toHaveBeenCalledWith(actor.userId)
     expect(getToday).toHaveBeenCalledWith(actor.userId)
     expect(getTask).toHaveBeenCalledWith(ids.task, actor.userId)
   })

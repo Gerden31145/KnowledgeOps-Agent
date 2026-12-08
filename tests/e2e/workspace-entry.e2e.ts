@@ -1,24 +1,30 @@
 import { test, expect } from './two-users.fixture.js'
 import { apiOrigin, webOrigin } from './environment.js'
 
-test('默认入口恢复各自活动计划，旧入口兼容且读取失败不会显示创建表单', async ({
+test('默认入口列出各自计划，旧入口兼容且读取失败不会显示创建表单', async ({
   users: { a, b },
 }, testInfo) => {
   for (const actor of [a, b]) {
-    const response = await actor.context.request.get(`${apiOrigin}/workspace/entry`)
+    const response = await actor.context.request.get(`${apiOrigin}/plans`)
     expect(response.status()).toBe(200)
-    expect(await response.json()).toMatchObject({ planId: actor.planId, runId: null })
+    expect(await response.json()).toMatchObject({
+      plans: [{ id: actor.planId, currentTask: { id: actor.taskId } }],
+      resumableGoals: [],
+    })
     await actor.page.goto('/')
-    await expect(actor.page.getByRole('heading', { name: '完整学习路线' })).toBeVisible()
+    await expect(actor.page.getByRole('heading', { name: '我的学习计划' })).toBeVisible()
     await expect(
       actor.page.getByRole('navigation').getByText('今日学习', { exact: true }),
     ).toHaveCount(0)
     await actor.page.goto('/app/today')
     await expect(actor.page).toHaveURL(`${webOrigin}/app/plan`)
+    await expect(actor.page.getByRole('heading', { name: '我的学习计划' })).toBeVisible()
+    await actor.page.getByRole('link', { name: '查看学习计划', exact: true }).click()
     await expect(actor.page.getByRole('heading', { name: '完整学习路线' })).toBeVisible()
   }
   await a.page.screenshot({ path: testInfo.outputPath('plan-desktop.png'), fullPage: true })
-  await a.page.route(`${apiOrigin}/workspace/entry`, (route) => route.abort())
+  await a.page.goto('/app/plan')
+  await a.page.route(`${apiOrigin}/plans`, (route) => route.abort())
   await a.page.reload()
   await expect(a.page.getByRole('heading', { name: '学习进度读取失败' })).toBeVisible()
   await expect(a.page.getByRole('button', { name: '生成计划', exact: true })).toHaveCount(0)
@@ -31,7 +37,7 @@ test('访客表单保留输入，登录回到已有计划且不会自动生成',
     if (request.url().startsWith(apiOrigin) && request.method() === 'POST')
       writes.push(request.url())
   })
-  expect((await a.context.request.get(`${apiOrigin}/workspace/entry`)).status()).toBe(401)
+  expect((await a.context.request.get(`${apiOrigin}/plans`)).status()).toBe(401)
   await a.page.goto('/')
   await expect(a.page.getByRole('heading', { name: '想学些什么？' })).toBeVisible()
   for (const width of [1280, 390]) {
@@ -82,7 +88,7 @@ test('访客表单保留输入，登录回到已有计划且不会自动生成',
     },
   ])
   await a.page.goto('/app/plan')
-  await expect(a.page.getByRole('heading', { name: '完整学习路线' })).toBeVisible()
+  await expect(a.page.getByRole('heading', { name: '我的学习计划' })).toBeVisible()
   await expect(a.page.getByText('刚才填写的新目标尚未生成', { exact: false })).toBeVisible()
   expect(
     await a.page.evaluate(
@@ -95,6 +101,7 @@ test('访客表单保留输入，登录回到已有计划且不会自动生成',
 test('没有活动计划时从默认入口恢复草稿及生成中的运行', async ({ users: { a, database } }) => {
   await database.plan.update({ where: { id: a.planId }, data: { status: 'DRAFT' } })
   await a.page.goto('/app/plan')
+  await a.page.getByRole('link', { name: '查看并确认', exact: true }).click()
   await expect(a.page.getByRole('button', { name: '确认并开始' })).toBeVisible()
   const plan = await database.plan.findUniqueOrThrow({ where: { id: a.planId } })
   const run = await database.planGenerationRun.create({
@@ -108,7 +115,8 @@ test('没有活动计划时从默认入口恢复草稿及生成中的运行', as
       deadlineAt: new Date(Date.now() + 600_000),
     },
   })
-  await a.page.reload()
+  await a.page.goto('/app/plan')
+  await a.page.getByRole('link', { name: '查看生成进度', exact: true }).click()
   await expect(a.page.getByRole('heading', { name: '正在为你生成学习计划' })).toBeVisible()
   await database.planGenerationRun.update({
     where: { id: run.id },
@@ -120,7 +128,8 @@ test('没有活动计划时从默认入口恢复草稿及生成中的运行', as
       errorMessage: '合成生成失败',
     },
   })
-  await a.page.reload()
+  await a.page.goto('/app/plan')
+  await a.page.getByRole('link', { name: '查看失败并重试', exact: true }).click()
   await expect(a.page.getByRole('heading', { name: '本次生成未完成' })).toBeVisible()
   await expect(a.page.getByRole('button', { name: '重新生成' })).toBeVisible()
 })
@@ -162,12 +171,12 @@ test('已登录默认入口并行预读，会话确认前不展示入口中的�
     await gate
     await route.continue()
   })
-  await a.page.route(`${apiOrigin}/workspace/entry`, async (route) => {
+  await a.page.route(`${apiOrigin}/plans`, async (route) => {
     entryRequests += 1
     await route.continue()
   })
   const entryResponse = a.page.waitForResponse(
-    (response) => response.url() === `${apiOrigin}/workspace/entry`,
+    (response) => response.url() === `${apiOrigin}/plans`,
   )
   try {
     await a.page.goto('/app/plan', { waitUntil: 'domcontentloaded' })
@@ -178,7 +187,7 @@ test('已登录默认入口并行预读，会话确认前不展示入口中的�
   } finally {
     release()
   }
-  await expect(a.page.getByRole('heading', { name: '完整学习路线' })).toBeVisible()
+  await expect(a.page.getByRole('heading', { name: '我的学习计划' })).toBeVisible()
   await expect(a.page.getByText(a.taskTitle, { exact: true })).toBeVisible()
   expect(sessionRequests).toBe(1)
   expect(entryRequests).toBe(1)

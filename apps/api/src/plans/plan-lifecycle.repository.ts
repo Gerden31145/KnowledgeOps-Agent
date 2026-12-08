@@ -8,7 +8,6 @@ import { Prisma, type DatabaseClient } from '@knowledgeops/database'
 import { requestCourseGenerationForTask } from '../courses/course-generation.repository.js'
 
 import {
-  AnotherActivePlanError,
   AnotherTaskInProgressError,
   InvalidPlanLifecycleStateError,
   PlanNotFoundError,
@@ -58,19 +57,6 @@ export class PlanLifecycleRepository {
         throw new InvalidPlanLifecycleStateError(
           `Only a draft plan can be confirmed; current status is ${plan.status}`,
         )
-      }
-
-      const anotherActivePlan = await transaction.plan.findFirst({
-        where: {
-          id: { not: plan.id },
-          status: 'ACTIVE',
-          goal: { userId: actorUserId },
-        },
-        select: { id: true },
-      })
-
-      if (anotherActivePlan) {
-        throw new AnotherActivePlanError(anotherActivePlan.id)
       }
 
       const confirmedAt = this.clock()
@@ -135,7 +121,7 @@ export class PlanLifecycleRepository {
           course: { select: { status: true } },
           stage: {
             select: {
-              plan: { select: { status: true } },
+              plan: { select: { id: true, status: true } },
             },
           },
         },
@@ -185,7 +171,10 @@ export class PlanLifecycleRepository {
         where: {
           id: { not: task.id },
           state: { in: [...CURRENT_TASK_STATES] },
-          stage: { plan: { status: 'ACTIVE', goal: { userId: actorUserId } } },
+          stage: {
+            planId: task.stage.plan.id,
+            plan: { status: 'ACTIVE', goal: { userId: actorUserId } },
+          },
         },
         select: { id: true },
       })

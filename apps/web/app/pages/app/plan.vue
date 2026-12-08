@@ -5,13 +5,17 @@ import {
   type LearningGoalInput,
   type PlanGenerationAcceptedResponse,
 } from '@knowledgeops/contracts'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { useMutation, useQueryClient } from '@tanstack/vue-query'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { definePageMeta, useHead, useRoute, useRouter, useState } from '#imports'
 
 import { usePlanApi } from '../../composables/use-plan-api'
 import { usePlanRunRecovery } from '../../composables/use-plan-run-recovery'
-import { useModelCatalogQuery, usePlanQuery } from '../../composables/use-workspace-queries'
+import {
+  useModelCatalogQuery,
+  usePlanCollectionQuery,
+  usePlanQuery,
+} from '../../composables/use-workspace-queries'
 import { KnowledgeOpsApiError } from '../../lib/knowledge-ops-api'
 import { knowledgeOpsQueryKeys } from '../../lib/query-keys'
 
@@ -35,36 +39,27 @@ const sessionStatus = useWorkspaceSessionStatus()
 const sessionEpoch = useWorkspaceSessionEpoch()
 const sessionIssue = useState<string | null>('workspace-session-issue', () => null)
 const modelCatalog = useModelCatalogQuery(() => Boolean(user.value))
+const creating = computed(() => route.query.new === '1')
 const explicit = computed(() => Boolean(route.query.run || route.query.goal || route.query.plan))
-const entry = useQuery({
-  queryKey: computed(() => knowledgeOpsQueryKeys.workspaceEntry(sessionEpoch.value)),
-  queryFn: ({ signal }) => api.getWorkspaceEntry(signal),
-  enabled: computed(
-    () =>
-      !explicit.value &&
-      (sessionStatus.value === 'pending' || sessionStatus.value === 'authenticated'),
-  ),
-  retry: false,
-  staleTime: 0,
-})
-const recovered = computed(() =>
-  !explicit.value && sessionStatus.value === 'authenticated' && user.value
-    ? entry.data.value
-    : undefined,
+const collection = usePlanCollectionQuery(
+  () =>
+    !creating.value &&
+    !explicit.value &&
+    (sessionStatus.value === 'pending' || sessionStatus.value === 'authenticated'),
 )
 const sessionResolving = computed(() => sessionStatus.value === 'pending' && Boolean(user.value))
-const resolving = computed(() => Boolean(user.value) && !explicit.value && entry.isPending.value)
-const entryError = computed(() => !explicit.value && user.value && entry.isError.value)
+const resolving = computed(
+  () => Boolean(user.value) && !creating.value && !explicit.value && collection.isPending.value,
+)
+const collectionError = computed(
+  () => !creating.value && !explicit.value && user.value && collection.isError.value,
+)
 const draftRestored = ref(false)
 const storageIssue = ref('')
 
-const runId = computed(() => readQueryValue(route.query.run) ?? recovered.value?.runId ?? null)
-const persistedGoalId = computed(
-  () => readQueryValue(route.query.goal) ?? recovered.value?.goal?.id ?? null,
-)
-const routePlanId = computed(
-  () => readQueryValue(route.query.plan) ?? recovered.value?.planId ?? null,
-)
+const runId = computed(() => readQueryValue(route.query.run))
+const persistedGoalId = computed(() => readQueryValue(route.query.goal))
+const routePlanId = computed(() => readQueryValue(route.query.plan))
 const generationRun = usePlanRunRecovery(runId)
 const planId = computed(() => {
   const run = generationRun.data.value
@@ -98,13 +93,24 @@ const fieldErrors = ref<Record<string, string>>({})
 const submissionError = ref<string | null>(null)
 const confirmationError = ref<string | null>(null)
 
-const showingForm = computed(() => !runId.value && !routePlanId.value && !persistedGoalId.value)
+const showingForm = computed(() => {
+  if (runId.value || routePlanId.value || persistedGoalId.value) return false
+  if (creating.value || !user.value) return true
+  const data = collection.data.value
+  return Boolean(data && data.plans.length === 0 && data.resumableGoals.length === 0)
+})
+const showingCollection = computed(() => {
+  if (creating.value || runId.value || routePlanId.value || persistedGoalId.value || !user.value)
+    return false
+  const data = collection.data.value
+  return Boolean(data && (data.plans.length > 0 || data.resumableGoals.length > 0))
+})
 const canShowForm = computed(
   () =>
     showingForm.value &&
     !sessionResolving.value &&
     !resolving.value &&
-    !entryError.value &&
+    !collectionError.value &&
     !sessionIssue.value,
 )
 let draftReady = false
@@ -149,9 +155,10 @@ watch(
   { deep: true },
 )
 watch(
-  recovered,
-  (value) => {
-    if (value?.modelId) form.modelId = value.modelId
+  () => [persistedGoalId.value, collection.data.value] as const,
+  ([goalId, data]) => {
+    const saved = data?.resumableGoals.find((item) => item.goal.id === goalId)
+    if (saved?.run) form.modelId = saved.run.modelId
   },
   { immediate: true },
 )
@@ -166,11 +173,6 @@ watch(
 
 const creation = useMutation({
   mutationFn: async (input: { goal: LearningGoalInput; modelId: string }) => {
-    const current = await api.getWorkspaceEntry()
-    if (current.planId || current.runId || current.goal) {
-      queryClient.setQueryData(knowledgeOpsQueryKeys.workspaceEntry(sessionEpoch.value), current)
-      throw new Error('已找到你保存的学习进度，请先继续已有计划。')
-    }
     const goal = await api.createLearningGoal(input.goal)
     await router.replace({ query: { goal: goal.id } })
     try {
@@ -209,6 +211,9 @@ const confirmation = useMutation({
   onSuccess: async (confirmed) => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: knowledgeOpsQueryKeys.plan(confirmed.planId) }),
+      queryClient.invalidateQueries({
+        queryKey: knowledgeOpsQueryKeys.planCollection(sessionEpoch.value),
+      }),
       queryClient.invalidateQueries({ queryKey: knowledgeOpsQueryKeys.todayTasks() }),
     ])
   },
@@ -371,15 +376,19 @@ function errorMessage(error: unknown): string {
       description="请稍候，正在读取你保存的计划。"
     />
     <AsyncStatePanel
-      v-else-if="entryError"
+      v-else-if="collectionError"
       title="学习进度读取失败"
       description="请检查网络后重试，已有计划仍会保留。"
       tone="warning"
     >
       <template #actions
-        ><button class="action-button" @click="entry.refetch()">重新读取</button></template
+        ><button class="action-button" @click="collection.refetch()">重新读取</button></template
       >
     </AsyncStatePanel>
+    <PlanCollection
+      v-else-if="showingCollection && collection.data.value"
+      :collection="collection.data.value"
+    />
     <section v-else-if="canShowForm" aria-label="创建学习计划">
       <form class="space-y-7" novalidate @submit.prevent="submitGoal">
         <label class="block">
@@ -506,7 +515,6 @@ function errorMessage(error: unknown): string {
             重试
           </button>
         </p>
-        <p v-if="recovered?.goal" class="mt-3 text-body">学习目标：{{ recovered.goal.title }}</p>
       </fieldset>
       <p
         v-if="runId && syncLabel && !plan.data.value"

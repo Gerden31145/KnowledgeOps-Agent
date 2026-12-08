@@ -1,4 +1,5 @@
 import {
+  planCollectionResponseSchema,
   planDetailResponseSchema,
   taskDetailResponseSchema,
   taskSummaryResponseSchema,
@@ -28,6 +29,11 @@ export class PlanQueryController {
     return workspaceEntryResponseSchema.parse(
       await this.queries.getWorkspaceEntry(this.currentActor.userId),
     )
+  }
+
+  @Get('plans')
+  async getPlans() {
+    return planCollectionResponseSchema.parse(await this.queries.getPlans(this.currentActor.userId))
   }
 
   @Get('plans/:planId')

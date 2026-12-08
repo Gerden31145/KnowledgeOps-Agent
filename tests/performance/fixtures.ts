@@ -141,6 +141,27 @@ export function syntheticApiResponse(
   if (method === 'GET' && path === '/plan-generation-models') {
     return respond({ models: [{ id: 'performance-fixture', label: '性能合成模型' }] })
   }
+  if (method === 'GET' && path === '/plans') {
+    return respond({
+      plans: [
+        {
+          id: plan.id,
+          version: plan.version,
+          status: plan.status,
+          confirmedAt: plan.confirmedAt,
+          goal: plan.goal,
+          completedTasks: 0,
+          totalTasks: 1,
+          currentTask: {
+            id: taskSummary.id,
+            title: taskSummary.title,
+            state: taskSummary.state,
+          },
+        },
+      ],
+      resumableGoals: [],
+    })
+  }
   if (method === 'GET' && path === `/plans/${performanceIds.plan}`) return respond(plan)
   if (method === 'GET' && path === `/tasks/${performanceIds.task}/summary`) return respond(taskSync)
   if (method === 'GET' && path === `/tasks/${performanceIds.task}`) return respond(task)

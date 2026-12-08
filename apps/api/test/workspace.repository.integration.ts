@@ -52,6 +52,7 @@ describe('08-11 workspace repositories against PostgreSQL', () => {
         goalId: goal.id,
         status: 'ACTIVE',
         confirmedAt: createdAt,
+        createdAt,
         stages: {
           create: {
             id: stageId,
@@ -108,6 +109,20 @@ describe('08-11 workspace repositories against PostgreSQL', () => {
     await database.taskDependency.create({
       data: { taskId: blockedTaskId, prerequisiteTaskId: readyTaskId },
     })
+    await database.planGenerationRun.create({
+      data: {
+        goalId: goal.id,
+        status: 'FAILED',
+        modelCatalogId: 'fixture-model',
+        modelProvider: 'fixture',
+        modelName: 'fixture',
+        promptVersion: 'fixture',
+        outputSchemaVersion: 'fixture',
+        queuedAt: new Date('2026-09-04T07:00:00.000Z'),
+        deadlineAt: new Date('2026-09-04T07:03:00.000Z'),
+        finishedAt: new Date('2026-09-04T07:01:00.000Z'),
+      },
+    })
 
     try {
       await expect(plans.findDetailByIdForUser(planId, userId)).resolves.toMatchObject({
@@ -122,6 +137,49 @@ describe('08-11 workspace repositories against PostgreSQL', () => {
             ],
           },
         ],
+      })
+      const pendingGoal = await goals.create({
+        actorUserId: userId,
+        actorTimezone: 'Asia/Shanghai',
+        input: {
+          title: 'Learn browser rendering',
+          currentLevel: 'Comfortable with JavaScript',
+          deadline: '2026-09-21',
+          weeklyMinutes: 300,
+        },
+        createdAt: new Date('2026-09-04T09:00:00.000Z'),
+      })
+      const pendingRun = await database.planGenerationRun.create({
+        data: {
+          goalId: pendingGoal.id,
+          modelCatalogId: 'fixture-model',
+          modelProvider: 'fixture',
+          modelName: 'fixture',
+          promptVersion: 'fixture',
+          outputSchemaVersion: 'fixture',
+          queuedAt: new Date('2026-09-04T09:00:00.000Z'),
+          deadlineAt: new Date('2026-09-04T10:00:00.000Z'),
+        },
+      })
+      await expect(plans.findCollectionForUser(userId)).resolves.toMatchObject({
+        plans: [
+          {
+            id: planId,
+            completedTasks: 0,
+            totalTasks: 2,
+            currentTask: { id: readyTaskId, state: 'READY' },
+          },
+        ],
+        resumableGoals: [
+          {
+            goal: { id: pendingGoal.id, title: 'Learn browser rendering' },
+            run: { id: pendingRun.id, status: 'QUEUED', modelId: 'fixture-model' },
+          },
+        ],
+      })
+      await expect(plans.findCollectionForUser(randomUUID())).resolves.toEqual({
+        plans: [],
+        resumableGoals: [],
       })
       await expect(plans.findTodayTasksForUser(userId)).resolves.toMatchObject({
         plan: { id: planId, status: 'ACTIVE' },

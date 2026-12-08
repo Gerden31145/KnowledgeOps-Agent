@@ -2,10 +2,7 @@ import { createDatabaseClient } from '@knowledgeops/database'
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import {
-  AnotherActivePlanError,
-  AnotherTaskInProgressError,
-} from '../src/plans/plan-lifecycle.errors.js'
+import { AnotherTaskInProgressError } from '../src/plans/plan-lifecycle.errors.js'
 import { PlanLifecycleRepository } from '../src/plans/plan-lifecycle.repository.js'
 
 const databaseUrl = process.env.DATABASE_URL
@@ -157,26 +154,54 @@ describe('PlanLifecycleRepository against PostgreSQL', () => {
     }
   })
 
-  it('serializes plan confirmation so only one plan becomes active', async () => {
+  it('allows concurrent active plans while keeping the current task slot per plan', async () => {
     const ids = await createDraftPlanGraph()
     const secondPlanId = randomUUID()
+    const secondStageId = randomUUID()
+    const secondPlanTaskId = randomUUID()
     await database.plan.create({
       data: {
         id: secondPlanId,
         goalId: ids.goalId,
         version: 2,
+        stages: {
+          create: {
+            id: secondStageId,
+            title: 'Second plan',
+            position: 0,
+            tasks: {
+              create: {
+                id: secondPlanTaskId,
+                title: 'Independent task in the second plan',
+                description: 'This task has its own current slot.',
+                position: 0,
+                estimatedMinutes: 60,
+                targetPath: 'notes/second-plan.md',
+              },
+            },
+          },
+        },
       },
     })
     const repository = new PlanLifecycleRepository(database, () => confirmedAt)
 
     try {
       await repository.confirmPlan(ids.planId, ids.userId)
-      await expect(repository.confirmPlan(secondPlanId, ids.userId)).rejects.toEqual(
-        new AnotherActivePlanError(ids.planId),
+      await expect(repository.confirmPlan(secondPlanId, ids.userId)).resolves.toMatchObject({
+        planId: secondPlanId,
+        status: 'ACTIVE',
+      })
+      await repository.startTask(ids.firstTaskId, ids.userId, {})
+      await expect(repository.startTask(secondPlanTaskId, ids.userId, {})).resolves.toMatchObject({
+        taskId: secondPlanTaskId,
+        state: 'IN_PROGRESS',
+      })
+      await expect(repository.startTask(ids.secondTaskId, ids.userId, {})).rejects.toEqual(
+        new AnotherTaskInProgressError(ids.firstTaskId),
       )
       await expect(
         database.plan.count({ where: { goal: { userId: ids.userId }, status: 'ACTIVE' } }),
-      ).resolves.toBe(1)
+      ).resolves.toBe(2)
     } finally {
       await database.user.delete({ where: { id: ids.userId } })
     }

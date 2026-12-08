@@ -21,7 +21,6 @@ import {
 import { ZodValidationPipe } from '../http/zod-validation.pipe.js'
 import { CURRENT_ACTOR, type CurrentActor } from '../identity/current-actor.js'
 import {
-  AnotherActivePlanError,
   AnotherTaskInProgressError,
   InvalidPlanLifecycleStateError,
   PlanNotFoundError,
@@ -74,7 +73,6 @@ export class PlanLifecycleController {
     }
 
     if (
-      error instanceof AnotherActivePlanError ||
       error instanceof AnotherTaskInProgressError ||
       error instanceof InvalidPlanLifecycleStateError ||
       error instanceof TaskTargetPathConflictError

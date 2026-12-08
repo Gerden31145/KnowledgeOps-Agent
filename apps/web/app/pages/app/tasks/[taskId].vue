@@ -21,6 +21,10 @@ const taskId = computed(() => {
   return typeof value === 'string' ? value : null
 })
 const task = useTaskQuery(taskId)
+const planReturn = computed(() => ({
+  path: '/app/plan',
+  query: task.data.value ? { plan: task.data.value.stage.plan.id } : {},
+}))
 const courseGenerationNow = ref(Date.now())
 const courseGenerationElapsed = computed(() => {
   const queuedAt = task.data.value?.course?.generationQueuedAt
@@ -228,7 +232,7 @@ function captureCourseSelection(
   <div>
     <NuxtLink
       class="inline-flex min-h-11 items-center font-mono text-caption tracking-label text-link uppercase"
-      to="/app/plan"
+      :to="planReturn"
     >
       ← 返回学习计划
     </NuxtLink>
@@ -488,7 +492,7 @@ function captureCourseSelection(
               >
                 <p class="text-section-title font-medium text-ink">当前课程已完成</p>
                 <p class="mt-2 text-base text-muted">可以返回学习计划，继续下一门已解锁的课程。</p>
-                <NuxtLink class="action-button mt-4 border-ink" to="/app/plan">
+                <NuxtLink class="action-button mt-4 border-ink" :to="planReturn">
                   返回学习计划
                 </NuxtLink>
               </section>
@@ -510,7 +514,7 @@ function captureCourseSelection(
         tone="warning"
       >
         <template #actions>
-          <NuxtLink class="action-button border-ink" to="/app/plan">返回学习计划</NuxtLink>
+          <NuxtLink class="action-button border-ink" :to="planReturn">返回学习计划</NuxtLink>
         </template>
       </AsyncStatePanel>
     </article>

@@ -15,6 +15,10 @@ export class PlanQueryService {
     return this.repository.findWorkspaceEntryForUser(actorUserId)
   }
 
+  getPlans(actorUserId: string) {
+    return this.repository.findCollectionForUser(actorUserId)
+  }
+
   async getPlan(planId: string, actorUserId: string): Promise<PlanDetailResponse> {
     const plan = await this.repository.findDetailByIdForUser(planId, actorUserId)
 

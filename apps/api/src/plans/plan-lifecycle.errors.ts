@@ -19,13 +19,6 @@ export class InvalidPlanLifecycleStateError extends Error {
   }
 }
 
-export class AnotherActivePlanError extends Error {
-  constructor(readonly activePlanId: string) {
-    super('Another plan is already active for this user')
-    this.name = 'AnotherActivePlanError'
-  }
-}
-
 export class AnotherTaskInProgressError extends Error {
   constructor(readonly activeTaskId: string) {
     super('Another task is already in progress or waiting for verification')

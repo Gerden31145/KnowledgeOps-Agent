@@ -3,6 +3,7 @@ import {
   contentMinimumConfigSchema,
   courseSectionSchema,
   toPublicExerciseSet,
+  planCollectionResponseSchema,
   planDetailResponseSchema,
   sectionPresentConfigSchema,
   taskDetailResponseSchema,
@@ -81,6 +82,101 @@ export class PlanRepository {
       modelId: run?.modelCatalogId ?? null,
       goal: { ...input, deadline: input.deadline.toISOString().slice(0, 10) },
     }
+  }
+
+  async findCollectionForUser(userId: string) {
+    const [plans, goals] = await Promise.all([
+      this.database.plan.findMany({
+        where: { goal: { userId } },
+        orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+        select: {
+          id: true,
+          version: true,
+          status: true,
+          confirmedAt: true,
+          goal: {
+            select: { id: true, title: true, deadline: true, weeklyMinutes: true },
+          },
+          stages: {
+            orderBy: { position: 'asc' },
+            select: {
+              tasks: {
+                orderBy: { position: 'asc' },
+                select: { id: true, title: true, state: true },
+              },
+            },
+          },
+        },
+      }),
+      this.database.learningGoal.findMany({
+        where: { userId },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: {
+          id: true,
+          title: true,
+          currentLevel: true,
+          deadline: true,
+          weeklyMinutes: true,
+          plans: {
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+            take: 1,
+            select: { createdAt: true },
+          },
+          planGenerationRuns: {
+            where: { plan: null },
+            orderBy: [{ queuedAt: 'desc' }, { id: 'desc' }],
+            take: 1,
+            select: { id: true, status: true, modelCatalogId: true, queuedAt: true },
+          },
+        },
+      }),
+    ])
+
+    return planCollectionResponseSchema.parse({
+      plans: plans.map((plan) => {
+        const tasks = plan.stages.flatMap((stage) => stage.tasks)
+        const currentTask =
+          tasks.find((task) => CURRENT_TASK_STATES.some((state) => state === task.state)) ??
+          tasks.find((task) => task.state === 'READY') ??
+          null
+        return {
+          id: plan.id,
+          version: plan.version,
+          status: plan.status,
+          confirmedAt: plan.confirmedAt?.toISOString() ?? null,
+          goal: {
+            ...plan.goal,
+            deadline: plan.goal.deadline.toISOString().slice(0, 10),
+          },
+          completedTasks: tasks.filter((task) => task.state === 'PASSED').length,
+          totalTasks: tasks.length,
+          currentTask,
+        }
+      }),
+      resumableGoals: goals
+        .filter((goal) => {
+          const latestPlan = goal.plans[0]
+          const run = goal.planGenerationRuns[0]
+          if (!run) return !latestPlan
+          return (
+            run.status !== 'SUCCEEDED' &&
+            (!latestPlan || run.queuedAt.getTime() > latestPlan.createdAt.getTime())
+          )
+        })
+        .map((goal) => {
+          const run = goal.planGenerationRuns[0]
+          return {
+            goal: {
+              id: goal.id,
+              title: goal.title,
+              currentLevel: goal.currentLevel,
+              deadline: goal.deadline.toISOString().slice(0, 10),
+              weeklyMinutes: goal.weeklyMinutes,
+            },
+            run: run ? { id: run.id, status: run.status, modelId: run.modelCatalogId } : null,
+          }
+        }),
+    })
   }
 
   async findGraphByIdForUser(_planId: string, _userId: string): Promise<PlanGraph | null> {

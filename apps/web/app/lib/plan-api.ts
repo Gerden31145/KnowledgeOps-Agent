@@ -1,6 +1,7 @@
 import {
   confirmPlanResponseSchema,
   learningGoalResponseSchema,
+  planCollectionResponseSchema,
   planDetailResponseSchema,
   planGenerationAcceptedResponseSchema,
   planGenerationModelCatalogResponseSchema,
@@ -10,6 +11,7 @@ import {
   type ConfirmPlanResponse,
   type LearningGoalInput,
   type LearningGoalResponse,
+  type PlanCollectionResponse,
   type PlanDetailResponse,
   type PlanGenerationAcceptedResponse,
   type PlanGenerationModelCatalogResponse,
@@ -32,6 +34,7 @@ export interface PlanApi {
     generationRunId: string,
     signal?: AbortSignal,
   ): Promise<PlanGenerationRunStatusResponse>
+  getPlans(signal?: AbortSignal): Promise<PlanCollectionResponse>
   getPlan(planId: string, signal?: AbortSignal): Promise<PlanDetailResponse>
   confirmPlan(planId: string): Promise<ConfirmPlanResponse>
   getTodayTasks(signal?: AbortSignal): Promise<TodayTasksResponse>
@@ -61,6 +64,7 @@ export function createPlanApi(baseUrl: string): PlanApi {
         planGenerationRunStatusResponseSchema,
         { signal },
       ),
+    getPlans: (signal) => request(baseUrl, '/plans', planCollectionResponseSchema, { signal }),
     getPlan: (planId, signal) =>
       request(baseUrl, `/plans/${encodeURIComponent(planId)}`, planDetailResponseSchema, {
         signal,

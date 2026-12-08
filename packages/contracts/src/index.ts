@@ -284,9 +284,15 @@ export {
 } from './http/course-generation.js'
 export {
   confirmPlanResponseSchema,
+  planCollectionResponseSchema,
+  planSummarySchema,
+  resumableGoalSchema,
   startTaskInputSchema,
   startTaskResponseSchema,
   type ConfirmPlanResponse,
+  type PlanCollectionResponse,
+  type PlanSummary,
+  type ResumableGoal,
   type StartTaskInput,
   type StartTaskResponse,
 } from './http/plan.js'
