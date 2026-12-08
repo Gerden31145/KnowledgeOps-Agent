@@ -1,4 +1,5 @@
 import {
+  archivePlanResponseSchema,
   confirmPlanResponseSchema,
   learningGoalResponseSchema,
   planCollectionResponseSchema,
@@ -8,6 +9,7 @@ import {
   planGenerationRunStatusResponseSchema,
   todayTasksResponseSchema,
   workspaceEntryResponseSchema,
+  type ArchivePlanResponse,
   type ConfirmPlanResponse,
   type LearningGoalInput,
   type LearningGoalResponse,
@@ -37,6 +39,7 @@ export interface PlanApi {
   getPlans(signal?: AbortSignal): Promise<PlanCollectionResponse>
   getPlan(planId: string, signal?: AbortSignal): Promise<PlanDetailResponse>
   confirmPlan(planId: string): Promise<ConfirmPlanResponse>
+  archivePlan(planId: string): Promise<ArchivePlanResponse>
   getTodayTasks(signal?: AbortSignal): Promise<TodayTasksResponse>
 }
 
@@ -71,6 +74,10 @@ export function createPlanApi(baseUrl: string): PlanApi {
       }),
     confirmPlan: (planId) =>
       request(baseUrl, `/plans/${encodeURIComponent(planId)}/confirm`, confirmPlanResponseSchema, {
+        method: 'POST',
+      }),
+    archivePlan: (planId) =>
+      request(baseUrl, `/plans/${encodeURIComponent(planId)}/archive`, archivePlanResponseSchema, {
         method: 'POST',
       }),
     getTodayTasks: (signal) =>

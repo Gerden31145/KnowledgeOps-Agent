@@ -322,6 +322,41 @@ describe('M7 selected-text course question acceptance', () => {
     }
   })
 
+  it('keeps archived course history readable while rejecting new question, exercise, and generation writes', async () => {
+    const { userId, taskId } = await createReadyCourse()
+    try {
+      const questions = new CourseQuestionService(database)
+      const exercises = new CourseExerciseService(database)
+      const saved = await questions.ask(userId, taskId, input())
+      await database.plan.updateMany({
+        where: { stages: { some: { tasks: { some: { id: taskId } } } } },
+        data: { status: 'ARCHIVED', version: { increment: 1 } },
+      })
+
+      await expect(questions.ask(userId, taskId, input())).rejects.toBeInstanceOf(
+        CourseQuestionNotFoundError,
+      )
+      await expect(exercises.submit(userId, taskId, exerciseInput())).rejects.toBeInstanceOf(
+        CourseExerciseConflictError,
+      )
+      await expect(questions.history(userId, taskId)).resolves.toMatchObject({
+        questions: [{ id: saved.id }],
+      })
+      await expect(exercises.history(userId, taskId)).resolves.toEqual({ submissions: [] })
+      expect(await database.courseQuestion.count({ where: { userId } })).toBe(1)
+      expect(await database.courseExerciseSubmission.count({ where: { userId } })).toBe(0)
+
+      await database.task.update({ where: { id: taskId }, data: { state: 'READY' } })
+      await database.course.update({ where: { taskId }, data: { status: 'PENDING' } })
+      await expect(
+        new CourseGenerationRepository(database, 60_000).request(taskId, userId),
+      ).rejects.toMatchObject({ name: 'InvalidPlanLifecycleStateError' })
+      expect(await database.courseGenerationRun.count({ where: { course: { taskId } } })).toBe(1)
+    } finally {
+      await cleanup(userId)
+    }
+  })
+
   it('rejects cross-user generation and exercise commands without creating new intents', async () => {
     const { userId, taskId } = await createReadyCourse()
     const otherUserId = randomUUID()

@@ -14,6 +14,13 @@ export const confirmPlanResponseSchema = z
   })
   .strict()
 
+export const archivePlanResponseSchema = z
+  .object({
+    planId: entityIdSchema,
+    status: planStatusSchema.extract(['ARCHIVED']),
+  })
+  .strict()
+
 export const startTaskInputSchema = z
   .object({
     targetPath: markdownTargetPathSchema.optional(),
@@ -81,6 +88,7 @@ export const planCollectionResponseSchema = z
   })
   .strict()
 
+export type ArchivePlanResponse = z.infer<typeof archivePlanResponseSchema>
 export type ConfirmPlanResponse = z.infer<typeof confirmPlanResponseSchema>
 export type StartTaskInput = z.infer<typeof startTaskInputSchema>
 export type StartTaskResponse = z.infer<typeof startTaskResponseSchema>

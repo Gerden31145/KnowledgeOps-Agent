@@ -65,6 +65,22 @@ describe('KnowledgeOps API clients', () => {
     )
   })
 
+  it('posts plan archival and parses the archived response', async () => {
+    const planId = '2359b0ab-c51e-40df-ac45-7e52e79c8380'
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ planId, status: 'ARCHIVED' }))
+    vi.stubGlobal('fetch', fetchMock)
+    const api = createPlanApi('http://127.0.0.1:4000')
+
+    await expect(api.archivePlan(planId)).resolves.toEqual({ planId, status: 'ARCHIVED' })
+    expect(fetchMock).toHaveBeenCalledWith(
+      new URL(`http://127.0.0.1:4000/plans/${planId}/archive`),
+      {
+        method: 'POST',
+        credentials: 'include',
+      },
+    )
+  })
+
   it('rejects a successful HTTP response that violates the shared contract', async () => {
     vi.stubGlobal(
       'fetch',

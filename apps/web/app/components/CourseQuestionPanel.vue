@@ -19,6 +19,7 @@ const props = defineProps<{
   selectedText: string
   open: boolean
   visible: boolean
+  readOnly?: boolean
   desktopOffset: number
 }>()
 const emit = defineEmits<{ close: []; open: []; restore: [AskCourseQuestionInput] }>()
@@ -257,7 +258,7 @@ onBeforeUnmount(() => {
     type="button"
     @click="emit('open')"
   >
-    课程答疑
+    {{ readOnly ? '查看答疑记录' : '课程答疑' }}
   </button>
   <button
     v-if="open"
@@ -298,7 +299,11 @@ onBeforeUnmount(() => {
         </blockquote>
       </div>
       <p v-else class="text-base text-muted">
-        在课程中选中一段文字，或使用“就本节提问”。回答只结合课程上下文，不涉及练习答案。
+        {{
+          readOnly
+            ? '这份计划已取消，只能查看已有答疑记录。'
+            : '在课程中选中一段文字，或使用“就本节提问”。回答只结合课程上下文，不涉及练习答案。'
+        }}
       </p>
 
       <div class="mt-5 space-y-5" aria-live="polite">
@@ -327,7 +332,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <form class="shrink-0 border-t border-hairline p-5" @submit.prevent="submit">
+    <form v-if="!readOnly" class="shrink-0 border-t border-hairline p-5" @submit.prevent="submit">
       <fieldset :disabled="ask.isPending.value">
         <legend class="text-sm font-medium text-ink">回答深度</legend>
         <label

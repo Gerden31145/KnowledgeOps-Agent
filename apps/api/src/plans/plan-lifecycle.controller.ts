@@ -1,7 +1,9 @@
 import {
+  archivePlanResponseSchema,
   confirmPlanResponseSchema,
   startTaskInputSchema,
   startTaskResponseSchema,
+  type ArchivePlanResponse,
   type ConfirmPlanResponse,
   type StartTaskInput,
   type StartTaskResponse,
@@ -45,6 +47,18 @@ export class PlanLifecycleController {
     try {
       const result = await this.lifecycle.confirmPlan(planId, this.currentActor.userId)
       return confirmPlanResponseSchema.parse(result)
+    } catch (error: unknown) {
+      this.rethrowHttpError(error)
+    }
+  }
+
+  @Post('plans/:planId/archive')
+  async archivePlan(
+    @Param('planId', new ParseUUIDPipe({ version: '4' })) planId: string,
+  ): Promise<ArchivePlanResponse> {
+    try {
+      const result = await this.lifecycle.archivePlan(planId, this.currentActor.userId)
+      return archivePlanResponseSchema.parse(result)
     } catch (error: unknown) {
       this.rethrowHttpError(error)
     }

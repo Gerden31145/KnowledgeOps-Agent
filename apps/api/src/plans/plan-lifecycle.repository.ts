@@ -1,5 +1,6 @@
 import {
   CURRENT_TASK_STATES,
+  type ArchivePlanResponse,
   type ConfirmPlanResponse,
   type StartTaskInput,
   type StartTaskResponse,
@@ -24,6 +25,24 @@ export class PlanLifecycleRepository {
     private readonly clock: Clock = () => new Date(),
     private readonly courseGenerationTimeoutMs = 180_000,
   ) {}
+
+  async archivePlan(planId: string, actorUserId: string): Promise<ArchivePlanResponse> {
+    return this.database.$transaction(async (transaction) => {
+      await lockActor(transaction, actorUserId)
+      const plan = await transaction.plan.findFirst({
+        where: { id: planId, goal: { userId: actorUserId } },
+        select: { id: true, status: true },
+      })
+      if (!plan) throw new PlanNotFoundError()
+      if (plan.status !== 'ARCHIVED') {
+        await transaction.plan.update({
+          where: { id: plan.id },
+          data: { status: 'ARCHIVED', version: { increment: 1 } },
+        })
+      }
+      return { planId: plan.id, status: 'ARCHIVED' }
+    })
+  }
 
   async confirmPlan(planId: string, actorUserId: string): Promise<ConfirmPlanResponse> {
     return this.database.$transaction(async (transaction) => {

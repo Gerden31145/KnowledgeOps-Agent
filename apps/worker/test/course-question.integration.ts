@@ -398,6 +398,73 @@ describe('M7 queued course question execution', () => {
     }
   })
 
+  it('rejects a late passing result after archival without passing or unlocking tasks', async () => {
+    const { userId, taskId } = await createReadyCourse()
+    try {
+      const current = await database.task.findUniqueOrThrow({
+        where: { id: taskId },
+        select: { stageId: true, stage: { select: { planId: true } } },
+      })
+      const nextTaskId = randomUUID()
+      await database.task.create({
+        data: {
+          id: nextTaskId,
+          stage: { connect: { id: current.stageId } },
+          title: '归档后不能解锁的课程',
+          description: '依赖当前课程。',
+          position: 1,
+          type: 'COURSE',
+          state: 'BLOCKED',
+          estimatedMinutes: 30,
+          course: { create: { status: 'PENDING' } },
+          prerequisites: { create: { prerequisiteTaskId: taskId } },
+        },
+      })
+      const accepted = await new CourseExerciseService(database).submit(
+        userId,
+        taskId,
+        exerciseInput(),
+      )
+      const repository = new CourseExerciseExecutionRepository(database)
+      const claimed = await repository.claimForExecution(accepted.id, new Date(), 60_000)
+      if (claimed.status !== 'CLAIMED') throw new Error('Expected a claimed submission')
+      const report = buildCourseExerciseReport(
+        claimed.submission.exerciseSet,
+        claimed.submission.answers,
+        { outcome: 'PASSED', rationale: '理解准确。', suggestions: [] },
+      )
+      await database.plan.update({
+        where: { id: current.stage.planId },
+        data: { status: 'ARCHIVED', version: { increment: 1 } },
+      })
+
+      await expect(
+        repository.recordSuccess(
+          accepted.id,
+          claimed.submission.expectedVersion,
+          report,
+          new Date(),
+        ),
+      ).resolves.toEqual({ status: 'RECORDED', submissionStatus: 'FAILED' })
+      expect(
+        await database.courseExerciseSubmission.findUniqueOrThrow({ where: { id: accepted.id } }),
+      ).toMatchObject({ status: 'FAILED', errorCode: 'EXECUTION_CONTEXT_CHANGED', report: null })
+      expect(await database.task.findUniqueOrThrow({ where: { id: taskId } })).toMatchObject({
+        state: 'IN_PROGRESS',
+        version: 0,
+      })
+      expect(await database.task.findUniqueOrThrow({ where: { id: nextTaskId } })).toMatchObject({
+        state: 'BLOCKED',
+        version: 0,
+      })
+      expect(
+        await database.courseKnowledgeEvidence.count({ where: { submissionId: accepted.id } }),
+      ).toBe(0)
+    } finally {
+      await cleanup(userId)
+    }
+  })
+
   it('keeps legacy exercise reports readable without inventing knowledge mappings', async () => {
     const { userId, taskId } = await createReadyCourse()
     try {

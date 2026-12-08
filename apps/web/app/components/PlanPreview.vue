@@ -5,9 +5,16 @@ import {
   type PlanDetailResponse,
   type PlanTaskSummary,
 } from '@knowledgeops/contracts'
-const props = defineProps<{ busy?: boolean; plan: PlanDetailResponse }>()
-defineEmits<{ confirm: [] }>()
+const props = defineProps<{ busy?: boolean; archiveBusy?: boolean; plan: PlanDetailResponse }>()
+const emit = defineEmits<{ confirm: []; archive: [] }>()
 const root = ref<HTMLElement | null>(null)
+const confirmingArchive = ref(false)
+watch(
+  () => props.plan.id,
+  () => {
+    confirmingArchive.value = false
+  },
+)
 const entries = computed(() =>
   props.plan.stages.flatMap((stage) =>
     stage.tasks.map((task, index) => ({ task, stage, startsStage: index === 0 })),
@@ -75,6 +82,9 @@ function taskLink(task: PlanTaskSummary) {
   }
 }
 function action(task: PlanTaskSummary) {
+  if (props.plan.status === 'ARCHIVED') {
+    return task.type === 'COURSE' ? '查看课程记录' : '查看任务记录'
+  }
   if (task.type === 'COURSE' && task.state === 'READY') {
     if (task.course?.status === 'GENERATING') return '查看生成进度'
     if (task.course?.status === 'FAILED') return '处理生成失败'
@@ -101,7 +111,13 @@ function action(task: PlanTaskSummary) {
   <section ref="root" aria-labelledby="plan-preview-title">
     <header class="border-b border-hairline pb-6">
       <p class="text-base text-muted">
-        {{ plan.status === 'DRAFT' ? '计划预览 · 待确认' : '学习计划' }}
+        {{
+          plan.status === 'DRAFT'
+            ? '计划预览 · 待确认'
+            : plan.status === 'ARCHIVED'
+              ? '历史计划 · 已取消'
+              : '学习计划'
+        }}
       </p>
       <h1
         id="plan-preview-title"
@@ -118,6 +134,46 @@ function action(task: PlanTaskSummary) {
         <button class="action-button mt-4 border-ink" :disabled="busy" @click="$emit('confirm')">
           {{ busy ? '确认中…' : '确认并开始' }}
         </button>
+      </div>
+      <p
+        v-if="plan.status === 'ARCHIVED'"
+        class="mt-5 border-l-2 border-hairline-strong pl-4 text-body"
+      >
+        这份计划已取消。课程、练习和学习记录仍可查看，但不能继续学习或提交新内容。
+      </p>
+      <div v-else class="mt-6 border-t border-hairline pt-5">
+        <button
+          v-if="!confirmingArchive"
+          class="action-button text-muted"
+          type="button"
+          @click="confirmingArchive = true"
+        >
+          取消计划
+        </button>
+        <div v-else aria-label="确认取消学习计划" role="group">
+          <p class="text-base font-medium text-ink">确定取消这份学习计划吗？</p>
+          <p class="mt-2 max-w-2xl text-base text-body">
+            取消后不能恢复或继续学习，已保存的课程、练习和历史记录会保留为只读。
+          </p>
+          <div class="mt-4 flex flex-wrap gap-3">
+            <button
+              class="action-button"
+              type="button"
+              :disabled="archiveBusy"
+              @click="confirmingArchive = false"
+            >
+              保留计划
+            </button>
+            <button
+              class="action-button border-warning text-warning"
+              type="button"
+              :disabled="archiveBusy"
+              @click="emit('archive')"
+            >
+              {{ archiveBusy ? '正在取消…' : '确认取消' }}
+            </button>
+          </div>
+        </div>
       </div>
     </header>
     <h2 class="mt-8 text-section-title font-medium">完整学习路线</h2>
@@ -236,13 +292,21 @@ function action(task: PlanTaskSummary) {
               v-if="task.type === 'COURSE' && task.course?.status === 'GENERATING'"
               class="mt-3 text-base text-body"
             >
-              正在准备课程讲解与练习，刷新或稍后回来仍可继续。
+              {{
+                plan.status === 'ARCHIVED'
+                  ? '取消前已提交的课程生成可能仍会完成；已取消的计划不能开始学习。'
+                  : '正在准备课程讲解与练习，刷新或稍后回来仍可继续。'
+              }}
             </p>
             <p
               v-else-if="task.type === 'COURSE' && task.course?.status === 'FAILED'"
               class="mt-3 text-base text-warning"
             >
-              课程内容生成失败，可进入课程重试；不会影响已保存的路线。
+              {{
+                plan.status === 'ARCHIVED'
+                  ? '课程内容生成未完成；已取消的计划不能重试。'
+                  : '课程内容生成失败，可进入课程重试；不会影响已保存的路线。'
+              }}
             </p>
             <p v-if="task.state === 'VERIFYING'" class="mt-3 text-base text-body">
               正在验收你的提交，结果会自动更新。

@@ -17,6 +17,7 @@ const props = defineProps<{
   taskId: string
   taskVersion: number
   visible: boolean
+  readOnly?: boolean
   exercises: PublicExerciseSet
 }>()
 const emit = defineEmits<{ settled: [] }>()
@@ -72,7 +73,9 @@ watch(
     }
   },
 )
-const showForm = computed(() => retrying.value || (!active.value && !latest.value?.report))
+const showForm = computed(
+  () => !props.readOnly && (retrying.value || (!active.value && !latest.value?.report)),
+)
 const failureMessage = computed(() => {
   if (latest.value?.errorCode === 'EXECUTION_CONTEXT_CHANGED')
     return '课程状态已变化，请刷新页面后恢复最新练习状态。'
@@ -297,7 +300,7 @@ onMounted(() => {
           </ul>
         </div>
         <button
-          v-if="!latest.report.passed"
+          v-if="!readOnly && !latest.report.passed"
           class="action-button mt-5 border-ink"
           type="button"
           @click="retry"

@@ -207,6 +207,49 @@ describe('PlanLifecycleRepository against PostgreSQL', () => {
     }
   })
 
+  it('archives a plan idempotently and rejects ownership spoofing and further lifecycle writes', async () => {
+    const ids = await createDraftPlanGraph()
+    const repository = new PlanLifecycleRepository(database, () => confirmedAt)
+    const anotherUserId = randomUUID()
+    await database.user.create({ data: { id: anotherUserId } })
+
+    try {
+      await repository.confirmPlan(ids.planId, ids.userId)
+      await expect(repository.archivePlan(ids.planId, anotherUserId)).rejects.toMatchObject({
+        name: 'PlanNotFoundError',
+      })
+      await expect(repository.archivePlan(ids.planId, ids.userId)).resolves.toEqual({
+        planId: ids.planId,
+        status: 'ARCHIVED',
+      })
+      await expect(repository.archivePlan(ids.planId, ids.userId)).resolves.toEqual({
+        planId: ids.planId,
+        status: 'ARCHIVED',
+      })
+      await expect(repository.confirmPlan(ids.planId, ids.userId)).rejects.toMatchObject({
+        name: 'InvalidPlanLifecycleStateError',
+      })
+      await expect(repository.startTask(ids.firstTaskId, ids.userId, {})).rejects.toMatchObject({
+        name: 'InvalidPlanLifecycleStateError',
+      })
+      expect(
+        await database.plan.findUniqueOrThrow({
+          where: { id: ids.planId },
+          select: { status: true, version: true },
+        }),
+      ).toEqual({ status: 'ARCHIVED', version: 2 })
+      expect(
+        await database.task.findUniqueOrThrow({
+          where: { id: ids.firstTaskId },
+          select: { state: true },
+        }),
+      ).toEqual({ state: 'READY' })
+    } finally {
+      await database.user.delete({ where: { id: anotherUserId } })
+      await database.user.delete({ where: { id: ids.userId } })
+    }
+  })
+
   it('uses the ownership predicate for both plan confirmation and task start', async () => {
     const ids = await createDraftPlanGraph()
     const repository = new PlanLifecycleRepository(database, () => confirmedAt)

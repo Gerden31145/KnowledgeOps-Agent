@@ -92,6 +92,7 @@ const form = reactive({
 const fieldErrors = ref<Record<string, string>>({})
 const submissionError = ref<string | null>(null)
 const confirmationError = ref<string | null>(null)
+const archiveError = ref<string | null>(null)
 
 const showingForm = computed(() => {
   if (runId.value || routePlanId.value || persistedGoalId.value) return false
@@ -219,6 +220,22 @@ const confirmation = useMutation({
   },
 })
 
+const archive = useMutation({
+  mutationFn: async () => {
+    if (!planId.value) throw new Error('Plan is not available for archiving')
+    return api.archivePlan(planId.value)
+  },
+  onSuccess: async (archived) => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: knowledgeOpsQueryKeys.plan(archived.planId) }),
+      queryClient.invalidateQueries({
+        queryKey: knowledgeOpsQueryKeys.planCollection(sessionEpoch.value),
+      }),
+      queryClient.invalidateQueries({ queryKey: knowledgeOpsQueryKeys.todayTasks() }),
+    ])
+  },
+})
+
 const runIsActive = computed(() => {
   const status = generationRun.data.value?.status
   return status ? !isPlanGenerationRunTerminalState(status) : false
@@ -292,6 +309,15 @@ async function confirmPlan() {
     await confirmation.mutateAsync()
   } catch (error: unknown) {
     confirmationError.value = errorMessage(error)
+  }
+}
+
+async function archivePlan() {
+  archiveError.value = null
+  try {
+    await archive.mutateAsync()
+  } catch (error: unknown) {
+    archiveError.value = errorMessage(error)
   }
 }
 
@@ -612,10 +638,15 @@ function errorMessage(error: unknown): string {
         <p v-if="confirmationError" class="mb-5 text-warning" role="alert">
           {{ confirmationError }}
         </p>
+        <p v-if="archiveError" class="mb-5 text-warning" role="alert">
+          {{ archiveError }}
+        </p>
         <PlanPreview
           :plan="plan.data.value"
           :busy="confirmation.isPending.value"
+          :archive-busy="archive.isPending.value"
           @confirm="confirmPlan"
+          @archive="archivePlan"
         />
       </section>
       <AsyncStatePanel

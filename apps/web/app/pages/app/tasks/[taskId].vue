@@ -21,6 +21,7 @@ const taskId = computed(() => {
   return typeof value === 'string' ? value : null
 })
 const task = useTaskQuery(taskId)
+const readOnly = computed(() => task.data.value?.stage.plan.status === 'ARCHIVED')
 const planReturn = computed(() => ({
   path: '/app/plan',
   query: task.data.value ? { plan: task.data.value.stage.plan.id } : {},
@@ -273,6 +274,13 @@ function captureCourseSelection(
 
     <article v-else-if="task.data.value" class="mt-5 text-reading">
       <p
+        v-if="readOnly"
+        class="mb-5 border-l-2 border-hairline-strong pl-4 text-base text-body"
+        role="status"
+      >
+        这份学习计划已取消。课程与学习记录保留为只读，不能继续学习、提问或提交练习。
+      </p>
+      <p
         v-if="task.isPaused.value || task.isError.value"
         class="mb-5 border-l-2 border-warning pl-4 text-base text-body"
         role="status"
@@ -348,7 +356,7 @@ function captureCourseSelection(
           <p class="text-body">{{ task.data.value.description }}</p>
           <p class="mt-3 text-base text-muted">预计 {{ task.data.value.estimatedMinutes }} 分钟</p>
           <section
-            v-if="task.data.value.course?.status === 'GENERATING'"
+            v-if="task.data.value.course?.status === 'GENERATING' && !readOnly"
             class="mt-5 border border-hairline bg-surface-soft p-6 md:p-8"
             aria-labelledby="course-generation-title"
           >
@@ -373,12 +381,15 @@ function captureCourseSelection(
           <div v-else-if="task.data.value.course?.status !== 'READY'" class="mt-5">
             <p class="text-body">
               {{
-                task.data.value.course?.status === 'FAILED'
-                  ? '本次课程生成未完成，可以重试。'
-                  : '开始学习前，先生成完整课程与练习。'
+                readOnly
+                  ? '课程尚未准备好，已取消的计划不能生成或重试课程。'
+                  : task.data.value.course?.status === 'FAILED'
+                    ? '本次课程生成未完成，可以重试。'
+                    : '开始学习前，先生成完整课程与练习。'
               }}
             </p>
             <button
+              v-if="!readOnly"
               class="action-button mt-4 border-ink"
               :disabled="courseGeneration.isPending.value"
               @click="prepareCourse"
@@ -395,7 +406,7 @@ function captureCourseSelection(
           <p v-if="startError" class="mt-3 text-warning" role="alert">{{ startError }}</p>
         </section>
         <template v-if="task.data.value.course?.status === 'READY'">
-          <div v-if="task.data.value.state === 'READY'" class="my-6">
+          <div v-if="task.data.value.state === 'READY' && !readOnly" class="my-6">
             <button
               class="action-button border-ink"
               :disabled="start.isPending.value"
@@ -413,7 +424,13 @@ function captureCourseSelection(
               tabindex="0"
               class="mt-6 focus-visible:outline-2 focus-visible:outline-link"
             >
-              <p class="mb-5 text-base text-muted">选中一段原文即可提问；也可以就整节内容交流。</p>
+              <p class="mb-5 text-base text-muted">
+                {{
+                  readOnly
+                    ? '课程正文和已有答疑记录可继续查看。'
+                    : '选中一段原文即可提问；也可以就整节内容交流。'
+                }}
+              </p>
               <p v-if="selectionError" class="mb-5 text-base text-warning" role="alert">
                 {{ selectionError }}
               </p>
@@ -432,9 +449,9 @@ function captureCourseSelection(
                     :key="section.id"
                     class="border-b border-hairline pb-8"
                     :style="{ scrollMarginTop: `${courseHeaderHeight + 16}px` }"
-                    @mouseup="captureCourseSelection(section, $event)"
-                    @keyup="captureCourseSelection(section, $event)"
-                    @touchend="captureCourseSelection(section, $event)"
+                    @mouseup="!readOnly && captureCourseSelection(section, $event)"
+                    @keyup="!readOnly && captureCourseSelection(section, $event)"
+                    @touchend="!readOnly && captureCourseSelection(section, $event)"
                   >
                     <h2 class="text-section-title font-medium">{{ section.title }}</h2>
                     <p class="mt-4 whitespace-pre-line text-body">{{ section.explanation }}</p>
@@ -446,6 +463,7 @@ function captureCourseSelection(
                       易错点：{{ section.misconception }}
                     </p>
                     <button
+                      v-if="!readOnly"
                       class="action-button mt-4"
                       type="button"
                       @click="askAboutSection(section)"
@@ -461,6 +479,7 @@ function captureCourseSelection(
                   :selected-text="questionSelection"
                   :open="questionPanelOpen"
                   :visible="questionPanelVisible"
+                  :read-only="readOnly"
                   :desktop-offset="courseHeaderHeight + 16"
                   @open="questionPanelOpen = true"
                   @close="questionPanelOpen = false"
@@ -481,10 +500,17 @@ function captureCourseSelection(
                 :task-id="task.data.value.id"
                 :task-version="task.data.value.version"
                 :visible="courseTab === 'exercise'"
+                :read-only="readOnly"
                 :exercises="task.data.value.course.exercises"
                 @settled="exerciseSettled"
               />
-              <p v-else class="text-base text-muted">开始课程后即可完成练习并查看验收报告。</p>
+              <p v-else class="text-base text-muted">
+                {{
+                  readOnly
+                    ? '该课程尚未开始，没有练习记录。'
+                    : '开始课程后即可完成练习并查看验收报告。'
+                }}
+              </p>
               <section
                 v-if="task.data.value.state === 'PASSED'"
                 class="mt-6 border-t border-hairline-strong pt-5"

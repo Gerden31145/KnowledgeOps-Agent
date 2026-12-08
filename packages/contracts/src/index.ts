@@ -283,12 +283,14 @@ export {
   type RequestCourseGenerationInput,
 } from './http/course-generation.js'
 export {
+  archivePlanResponseSchema,
   confirmPlanResponseSchema,
   planCollectionResponseSchema,
   planSummarySchema,
   resumableGoalSchema,
   startTaskInputSchema,
   startTaskResponseSchema,
+  type ArchivePlanResponse,
   type ConfirmPlanResponse,
   type PlanCollectionResponse,
   type PlanSummary,
