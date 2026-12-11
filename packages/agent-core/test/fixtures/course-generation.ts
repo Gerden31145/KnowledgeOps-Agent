@@ -1,5 +1,8 @@
 import type { CourseGenerationRequest } from '../../src/index.js'
-import type { CourseLearningPackage } from '@knowledgeops/contracts'
+import {
+  COURSE_GENERATION_PROMPT_VERSION,
+  type CourseLearningPackage,
+} from '@knowledgeops/contracts'
 
 export const validCourseGenerationRequest = {
   generationRunId: '8fb289a2-0376-43f2-bbb2-ff339257f673',
@@ -7,7 +10,7 @@ export const validCourseGenerationRequest = {
     catalogId: 'openai-primary',
     provider: 'openai',
     modelName: 'test-model',
-    promptVersion: 'course-generation-v1',
+    promptVersion: COURSE_GENERATION_PROMPT_VERSION,
     outputSchemaVersion: 'course-generation-output-v1',
   },
   goal: {
@@ -35,9 +38,10 @@ export const validCourseLearningPackage = {
     {
       id: 'task-basics',
       title: '任务与调用栈',
-      explanation: '浏览器会把一次 JavaScript 执行放到调用栈上，当前任务完成后才继续处理后续工作。',
+      explanation: '浏览器会通过 `call stack` 执行 JavaScript，当前任务完成后才继续处理后续工作。',
       scenario: '用户点击按钮后，同一个事件处理器需要更新状态并计算结果。',
-      example: 'console.log("start"); setTimeout(() => console.log("later"), 0);',
+      example:
+        '先观察输出顺序：\n```javascript\nconsole.log("start");\nsetTimeout(() => console.log("later"), 0);\n```',
       misconception: 'setTimeout 的延迟为零不代表回调会立即插入当前调用栈。',
     },
     {
@@ -45,7 +49,8 @@ export const validCourseLearningPackage = {
       title: '微任务的执行时机',
       explanation: '当前任务结束且调用栈清空后，浏览器会依次清空微任务队列，再进入后续调度。',
       scenario: 'Vue 批量更新希望把同一轮多次状态修改合并为一次 DOM 更新。',
-      example: 'Promise.resolve().then(() => console.log("microtask"));',
+      example:
+        '```typescript\nconst update = Promise.resolve();\nvoid update.then(() => console.log("microtask"));\n```',
       misconception: '微任务并不是与 setTimeout 回调同属一个先进先出队列。',
     },
     {

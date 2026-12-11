@@ -354,7 +354,6 @@ function captureCourseSelection(
           aria-label="课程准备状态"
         >
           <p class="text-body">{{ task.data.value.description }}</p>
-          <p class="mt-3 text-base text-muted">预计 {{ task.data.value.estimatedMinutes }} 分钟</p>
           <section
             v-if="task.data.value.course?.status === 'GENERATING' && !readOnly"
             class="mt-5 border border-hairline bg-surface-soft p-6 md:p-8"
@@ -454,14 +453,15 @@ function captureCourseSelection(
                     @touchend="!readOnly && captureCourseSelection(section, $event)"
                   >
                     <h2 class="text-section-title font-medium">{{ section.title }}</h2>
-                    <p class="mt-4 whitespace-pre-line text-body">{{ section.explanation }}</p>
+                    <CourseRichText class="mt-4" :text="section.explanation" />
                     <h3 class="mt-5 text-base font-medium text-ink">开发情景</h3>
-                    <p class="mt-2 whitespace-pre-line text-body">{{ section.scenario }}</p>
+                    <CourseRichText class="mt-2" :text="section.scenario" />
                     <h3 class="mt-5 text-base font-medium text-ink">示例</h3>
-                    <p class="mt-2 whitespace-pre-line text-body">{{ section.example }}</p>
-                    <p class="mt-4 border-l-2 border-warning pl-4 text-base text-body">
-                      易错点：{{ section.misconception }}
-                    </p>
+                    <CourseRichText class="mt-2" :text="section.example" />
+                    <CourseRichText
+                      class="mt-4 border-l-2 border-warning pl-4 text-base"
+                      :text="`易错点：${section.misconception}`"
+                    />
                     <button
                       v-if="!readOnly"
                       class="action-button mt-4"

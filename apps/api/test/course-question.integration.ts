@@ -209,6 +209,29 @@ describe('M7 selected-text course question acceptance', () => {
     }
   })
 
+  it('accepts browser selection after inline-code and fence rendering', async () => {
+    const { userId, taskId } = await createReadyCourse()
+    try {
+      const service = new CourseQuestionService(database)
+      const section = validCourseLearningPackage.sections[0]!
+      await expect(
+        service.ask(userId, taskId, {
+          ...input(),
+          selectedText: section.explanation.replaceAll('`', ''),
+        }),
+      ).resolves.toMatchObject({ status: 'QUEUED' })
+      await expect(
+        service.ask(userId, taskId, {
+          ...input(),
+          selectedText: 'console.log("start");\nsetTimeout(() => console.log("later"), 0);',
+        }),
+      ).resolves.toMatchObject({ status: 'QUEUED' })
+      expect(await database.courseQuestion.count({ where: { userId } })).toBe(2)
+    } finally {
+      await cleanup(userId)
+    }
+  })
+
   it('isolates history and rejects text outside the selected section without creating intents', async () => {
     const { userId, taskId } = await createReadyCourse()
     const otherUserId = randomUUID()

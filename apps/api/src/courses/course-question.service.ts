@@ -207,5 +207,9 @@ function sectionText(section: z.infer<typeof courseSectionSchema>): string {
 }
 
 function normalizeSelection(value: string): string {
-  return value.replace(/\s+/gu, ' ').trim()
+  return value
+    .replace(/^```[^`\s]*[\t ]*$/gmu, '')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/\s+/gu, ' ')
+    .trim()
 }

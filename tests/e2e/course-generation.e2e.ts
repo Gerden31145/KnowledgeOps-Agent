@@ -43,6 +43,40 @@ test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需�
   ).toBeVisible()
   await expect(page.getByRole('heading', { name: '任务与调用栈', exact: true })).toBeVisible()
   await expect(page.getByText('易错点：', { exact: false }).first()).toBeVisible()
+  const codeBlocks = page.locator('figure')
+  await expect(codeBlocks).toHaveCount(2)
+  await expect(codeBlocks.first().locator('code')).toHaveText(
+    'console.log("start");\nsetTimeout(() => console.log("later"), 0);',
+  )
+  await expect(
+    codeBlocks.nth(1).locator('.hljs-keyword').filter({ hasText: 'const' }),
+  ).toBeVisible()
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await codeBlocks.first().getByRole('button', { name: '复制代码', exact: true }).click()
+  await expect(
+    codeBlocks.first().getByRole('button', { name: '已复制', exact: true }),
+  ).toBeVisible()
+  const copiedCode = await page.evaluate(() => navigator.clipboard.readText())
+  expect(copiedCode.replaceAll('\r\n', '\n')).toBe(
+    'console.log("start");\nsetTimeout(() => console.log("later"), 0);',
+  )
+  await expect(
+    codeBlocks.first().getByRole('button', { name: '复制代码', exact: true }),
+  ).toBeVisible()
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async () => {
+          throw new DOMException('Clipboard denied by fixture', 'NotAllowedError')
+        },
+      },
+    })
+  })
+  await codeBlocks.first().getByRole('button', { name: '复制代码', exact: true }).click()
+  await expect(page.getByText('无法访问剪贴板，请在代码区手动选择并复制。')).toBeVisible()
+  await expect(page.getByText('修改状态后等待 nextTick，可以读取更新后的 DOM。')).toBeVisible()
+  await expect(page.locator('figure')).toHaveCount(2)
   await expect(page.getByText('笔记提交位置', { exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: '开始学习', exact: true }).click()
   await expect(page.getByLabel('任务状态：进行中', { exact: true })).toBeVisible()

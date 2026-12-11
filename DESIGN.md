@@ -210,6 +210,8 @@ components:
 
 M9 计划集合沿用任务路线的边框、8px 圆角和表面色，不新增阴影或另一套卡片视觉。桌面以双列展示计划，390px 下保持单列；卡片显示目标、状态、截止日期、每周投入和完成任务数，当前任务使用文字状态而不是新增进度条。“新建学习计划”是明确的全局行动，生成中/失败目标与已生成计划分组展示，已取消计划放入历史区。所有计划入口和按钮保留 44px 触控目标、键盘焦点、长标题换行及移动端无横向溢出。
 
+M9 课程代码块使用直角、细边框和 `surface-soft` 表面，不新增阴影、渐变或独立卡片体系。工具栏显示语言并提供至少 44px 的复制按钮；正文使用既有等宽字体和语义色令牌，长代码仅代码区横向滚动。复制成功后显示“已复制”，权限拒绝时显示失败与手动选文提示；高亮不可用时保留纯文本，普通段落、行内代码和旧课程保持原有阅读层级。
+
 ## Overview
 
 Bugatti's marketing surface is the most austere interface in luxury automotive: a near-pure black canvas (`{colors.canvas}` — #000000) holding white uppercase **letterspaced** display type and full-bleed automotive photography. The system has no accent color, no surface card decoration, no shadows, no gradients, no chrome — only **photography, typography, and the brand wordmark**. Every other luxury auto site in this category (BMW M, Aston Martin, Lamborghini) uses some form of accent color or signature element; Bugatti uses nothing. The empty space, the photograph, and the precisely-tracked Bugatti Display headline ARE the brand.
