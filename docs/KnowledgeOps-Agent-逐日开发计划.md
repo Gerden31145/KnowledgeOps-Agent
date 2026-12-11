@@ -12,7 +12,7 @@
 | 预算性质 | 用户项目投入估算，不是 AI 编码耗时或完成保证；按真实耗时复盘，剩余容量留作缓冲 |
 | 当前活动阶段 | M9 多学习计划、计划取消与课程代码块，`DONE`（以本次本地提交成功生效）；M8 六个单元及总回归保持 `DONE`，M7 保持 `DONE`（`c93a02b`） |
 | 当前活动单元 | 无活动单元；P01、P02、P03 均随各自本地提交进入 `DONE` |
-| 下一步 | M9 已确认范围收尾；新需求另行评估，既有仓库级格式与 `#imports` 单测基线问题保留为后续独立修复，不混入 P03 |
+| 下一步 | M9 及独立基线修复均已收尾，完整 `pnpm check` 通过；新需求另行评估 |
 | 真相源 | [求职版 PRD](KnowledgeOps-Agent-9月求职版PRD.md)、[协作规则](../AGENTS.md)、[阶段技能](../.agents/skills/run-interview-project-stage/SKILL.md)、[学习档案](../问答.md) |
 
 旧计划剩余 22 个开发日，按此前每个至少 4 小时估算已超过 88 小时，尚未包含阶段收尾。因此本次同时减少实现范围和重复学习关卡，不将旧日期整体顺延。
@@ -123,6 +123,8 @@ P03 关键失败路径：未知语言、未闭合围栏、HTML 样式字符串�
 P03 工程证据：定向解析/Prompt/课程契约单测 3 个文件 10 项通过；完整 ESLint、全 workspace 与 E2E 类型检查、Prisma validate、完整生产构建通过；本单元全部改动文件 Prettier 检查通过。完整常规单测 83 个文件中 82 个通过、761 项断言通过，唯一既有 `task-run-discovery.spec.ts` 因 `#imports` 无法解析而在收集阶段失败；该测试、`use-session-user.ts`、`use-workspace-queries.ts` 和 Vitest 配置均无本单元差异，不将其伪报通过。`pnpm check` 另被既无本单元差异的 `SiteFooter.vue`、`default.vue`、`workspace.vue` 格式检查阻挡，因此不能把聚合命令记为全绿；其余子命令分别执行。M7 PostgreSQL/Redis 集成 3 个文件 20 项、完整 R16 集成 11 个文件 221 项、最终完整 Chromium 21 项、性能命令 4 项均通过；性能仅作本机合成回归，不宣称生产指标改善。
 
 首轮完整 Chromium 复制断言发现 Windows 剪贴板将 LF 读回为 CRLF，测试改为规范化换行后比较，产品仍向 Clipboard API 传原始字符串。随后真实暴露行内代码渲染后选文去掉反引号、服务端精确包含校验误拒的问题；服务端现仅对归属比较规范化围栏/成对行内反引号与空白，仍拒绝伪造文本，代码块工具栏不参与选文。新增 M7 集成覆盖渲染后行内及围栏代码选文，最终完整浏览器链路通过。测试期间暂停预览 Worker 避免消费开发库夹具，完成后恢复，并重启预览 API 加载修复。无数据库迁移、部署配置变化、生产发布或付费模型调用；PostgreSQL/Redis 由 WSL 原生服务提供。限定 GitHub Actions 的容器冒烟未执行，不以其他结果冒名替代。P03 进入 DOCUMENTING，本地提交成功后转为 DONE，失败则保持 DOCUMENTING。
+
+2026-12-11 用户另行明确授权解决 P03 收尾暴露的两个基线问题。`task-run-discovery.spec.ts` 现为 Nuxt `#imports` 的 QueryClient/useState 和 `#app` 的 runtimeConfig 提供 Mock，定向 11 项通过；补齐 `#app` 是因为 `#imports` 修复后真实导入链继续经过 `use-session-api.ts`，没有删改被测 Query 行为。三个 Vue 文件格式化后无文本内容差异，确认原问题是工作区 CRLF/LF 行尾；新增根 `.gitattributes` 仅约束 `*.vue text eol=lf`，避免 Windows `core.autocrlf=true` 在后续检出时恢复该问题。最终完整 `pnpm check` 的格式、ESLint、类型检查、Prisma validate 和 83 个文件 772 项测试全部通过。此修复独立于 P03 提交，不重写此前阻塞记录。
 
 P01 IN：复用 LearningGoal/Plan/PlanGenerationRun/Task 与现有生成恢复，新增 `GET /plans` 集合契约和查询，解除单 ACTIVE 限制并把任务占用收窄到 planId；默认 `/app/plan` 展示集合，`?new=1` 新建，`?plan=`、`?goal=&run=` 保持显式恢复。OUT：计划修改、取消/归档、代码块、数据库迁移、生产发布。首读入口为 `apps/api/src/plans/plan.repository.ts`、`apps/api/src/plans/plan-lifecycle.repository.ts`、`apps/web/app/pages/app/plan.vue` 与 `PlanCollection.vue`。
 

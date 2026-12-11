@@ -22,6 +22,13 @@ const ports = vi.hoisted(() => {
     client: undefined as unknown as QueryClient,
   }
 })
+vi.mock('#imports', () => ({
+  useNuxtApp: () => ({ $queryClient: ports.client }),
+  useState: <T>(_key: string, init: () => T) => ref(init()),
+}))
+vi.mock('#app', () => ({
+  useRuntimeConfig: () => ({ public: { apiBaseUrl: 'http://127.0.0.1:4000' } }),
+}))
 vi.mock('../app/composables/use-course-api', () => ({
   useCourseApi: () => ({
     getTask: ports.read,
