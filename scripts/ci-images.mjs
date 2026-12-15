@@ -134,7 +134,9 @@ async function run() {
 
   if (action === 'prepare') {
     copyFileSync('deploy/cd01.env.example', 'deploy/.env.cd01', constants.COPYFILE_EXCL)
-    const sentryAuthTokenFile = join(env.RUNNER_TEMP, 'sentry-auth-token')
+    const secretsDirectory = join(process.cwd(), '.secrets')
+    mkdirSync(secretsDirectory, { recursive: true, mode: 0o700 })
+    const sentryAuthTokenFile = join(secretsDirectory, 'sentry-auth-token')
     writeFileSync(sentryAuthTokenFile, env.SENTRY_AUTH_TOKEN ?? '', { mode: 0o600 })
     const variables = [
       `COMPOSE_PROJECT_NAME=knowledgeops-ci-${plan.runId}-${plan.attempt}`,

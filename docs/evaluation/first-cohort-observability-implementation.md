@@ -190,7 +190,7 @@ Day 0 默认取第一份计划确认日；Day 2—6 出现至少一个学习事�
 - `apps/api/src/instrument.ts`、`apps/worker/src/instrument.ts` 在应用模块前初始化 Node Sentry；`apps/api/src/observability/unexpected-exception.filter.ts` 只上报未预期异常和 5xx，保留 Nest 原响应。Worker 已分类模型／业务失败不额外上报。
 - `apps/web/sentry.client.config.ts`、`apps/web/sentry.server.config.ts` 仅在配置 DSN 时初始化；`apps/web/app/plugins/sentry-user.client.ts` 只同步内部用户 UUID。`apps/web/app/lib/knowledge-ops-api.ts` 把响应 `x-request-id` 保留到 API 异常。
 - `StructuredLogger` 增加 release。`scripts/ci-images.mjs`、`scripts/production-release.mjs` 和 Compose 将同一 commit 注入构建与三端运行时；生产 bundle 包含零字节 secret 占位文件，并显式使用 bundle 内路径。
-- Web 只有 SENTRY_AUTH_TOKEN／ORG／PROJECT 三者齐全时才生成、上传并删除 source map；上传 Token 使用 Runner 临时文件和 Docker secret。无凭据构建关闭客户端／服务端 map，不完整配置立即失败。
+- Web 只有 SENTRY_AUTH_TOKEN／ORG／PROJECT 三者齐全时才生成、上传并删除 source map；上传 Token 使用被 Git／Docker context 排除的 CI `.secrets/` 文件和 Docker secret。无凭据构建关闭客户端／服务端 map，不完整配置立即失败。
 
 ### 本地可观察证据
 
@@ -210,7 +210,9 @@ Day 0 默认取第一份计划确认日；Day 2—6 出现至少一个学习事�
 
 工程检查点 `238bb1d48dd76dd87ed55aa92f8fb172313ba717` 已推送 main，CI 运行 [49463286057](https://github.com/Gerden31145/KnowledgeOps-Agent/actions/runs/49463286057) 的 Quality and build、Core reliability and browser flows 均成功；Verify and publish container images 在四镜像构建步骤失败。该次运行没有形成完整镜像交付或容器冒烟证据。
 
-用户提供的失败日志显示 Docker Bake 拒绝读取构建上下文外的 Runner Token 文件，并明确要求 `--allow=fs.read=/home/runner/work/_temp/sentry-auth-token`，根因是文件系统授权而不是 Sentry 上传失败。修复在 Compose build 命令中只对 `${SENTRY_AUTH_TOKEN_FILE}` 精确路径授予 `fs.read`，不开放整个临时目录。部署脚本回归 19/19、相关 Prettier 和 Compose 静态展开通过；本机 Compose 版本较旧且 daemon 不可用，实际 `--allow` 与镜像构建必须由受信 CI 验证。
+用户提供的首轮失败日志显示 Docker Bake 拒绝读取构建上下文外的 Runner Token 文件，并明确要求 `--allow=fs.read=/home/runner/work/_temp/sentry-auth-token`，根因是文件系统授权而不是 Sentry 上传失败。第二次 CI [49491490828](https://github.com/Gerden31145/KnowledgeOps-Agent/actions/runs/49491490828) 证明 `--allow` 不是当前 Compose build 的参数，Quality／浏览器回归仍通过。`COMPOSE_BAKE=false` 虽被本机识别，但已提示未来弃用且 daemon 不可用，未采用该绕路。
+
+最终改为 CI 在工作区 `.secrets/sentry-auth-token` 写 0600 文件：`.gitignore` 与 `.dockerignore` 均排除该目录，文件只作为 Docker secret 使用并在结束后删除，路径位于 Compose 工作区内，不开放其他文件权限。部署脚本回归 19/19、`node --check`、相关 Prettier、Compose 静态展开及 Git ignore 检查通过；实际 Bake 读取和镜像构建仍需下一次受信 CI 验证。
 
 Web source map 上传／源码映射仍未验证。Windows Docker Desktop 与 WSL 原生 Docker daemon 均不可用，未执行本机镜像构建和容器冒烟；Compose 静态检查不替代这些验收。生产发布包路径已经代码复核，但实际 CI 打包与 VPS 部署未执行。
 
