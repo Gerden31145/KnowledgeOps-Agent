@@ -132,11 +132,42 @@ model User {
   courseExerciseSubmissions CourseExerciseSubmission[]
   knowledgeMasteries        KnowledgeMastery[]
   repositories              Repository[]
+  productEvents             ProductEvent[]
+  analyticsIdentityLinks    AnalyticsIdentityLink[]
   repositoryVersion         Int                        @default(0) @map("repository_version")
   createdAt                 DateTime                   @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt                 DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@map("users")
+}
+
+model ProductEvent {
+  id               String   @id @db.Uuid
+  eventName        String   @map("event_name") @db.VarChar(40)
+  anonymousId      String?  @map("anonymous_id") @db.VarChar(43)
+  userId           String?  @map("user_id") @db.Uuid
+  planId           String?  @map("plan_id") @db.Uuid
+  taskId           String?  @map("task_id") @db.Uuid
+  appVersion       String   @map("app_version") @db.VarChar(64)
+  occurredAt       DateTime @default(now()) @map("occurred_at") @db.Timestamptz(3)
+  deduplicationKey String?  @unique @map("deduplication_key") @db.VarChar(200)
+  attributes       Json     @default("{}") @db.JsonB
+  user             User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([anonymousId, occurredAt])
+  @@index([userId, planId, occurredAt])
+  @@index([eventName, occurredAt])
+  @@map("product_events")
+}
+
+model AnalyticsIdentityLink {
+  anonymousId String   @id @map("anonymous_id") @db.VarChar(43)
+  userId      String   @map("user_id") @db.Uuid
+  linkedAt    DateTime @default(now()) @map("linked_at") @db.Timestamptz(3)
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("analytics_identity_links")
 }
 
 model Session {

@@ -26,8 +26,9 @@ import { CourseQuestionService } from './course-question.service.js'
     },
     {
       provide: CourseExerciseService,
-      inject: [DatabaseService],
-      useFactory: (database: DatabaseService) => new CourseExerciseService(database.client),
+      inject: [DatabaseService, API_ENVIRONMENT],
+      useFactory: (database: DatabaseService, environment: ApiEnvironment) =>
+        new CourseExerciseService(database.client, () => new Date(), environment.APP_VERSION),
     },
   ],
 })

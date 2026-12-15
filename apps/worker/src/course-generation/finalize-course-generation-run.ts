@@ -1,6 +1,6 @@
 import type { CourseGenerationOutput } from '@knowledgeops/agent-core'
 import type { PlanGenerationRunState } from '@knowledgeops/contracts'
-import type { DatabaseClient } from '@knowledgeops/database'
+import { recordProductEvent, type DatabaseClient } from '@knowledgeops/database'
 
 import { json } from './course-generation-run.repository.js'
 
@@ -16,7 +16,10 @@ export type FinalizeCourseGenerationRunResult =
   | { status: 'SKIPPED'; runStatus: PlanGenerationRunState }
 
 export class FinalizeCourseGenerationRun {
-  constructor(private readonly database: DatabaseClient) {}
+  constructor(
+    private readonly database: DatabaseClient,
+    private readonly appVersion = 'development',
+  ) {}
 
   async execute(
     command: FinalizeCourseGenerationRunCommand,
@@ -32,6 +35,14 @@ export class FinalizeCourseGenerationRun {
           courseId: true,
           course: {
             select: {
+              task: {
+                select: {
+                  id: true,
+                  stage: {
+                    select: { plan: { select: { id: true, goal: { select: { userId: true } } } } },
+                  },
+                },
+              },
               versions: { select: { version: true }, orderBy: { version: 'desc' }, take: 1 },
             },
           },
@@ -64,6 +75,15 @@ export class FinalizeCourseGenerationRun {
           finishedAt: command.finishedAt,
           course: { update: { status: 'READY' } },
         },
+      })
+      await recordProductEvent(tx, {
+        eventName: 'course_ready',
+        userId: run.course.task.stage.plan.goal.userId,
+        planId: run.course.task.stage.plan.id,
+        taskId: run.course.task.id,
+        appVersion: this.appVersion,
+        occurredAt: command.finishedAt,
+        deduplicationKey: `course-ready:${run.course.task.id}`,
       })
       return { status: 'FINALIZED', courseVersionId: courseVersion.id }
     })

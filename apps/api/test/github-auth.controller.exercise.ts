@@ -13,6 +13,8 @@ async function createFixture() {
   const sessionCookie =
     'knowledgeops_session=r04-fixture-only; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800'
   const clearedStateCookie = 'knowledgeops_oauth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0'
+  const anonymousCookie =
+    'knowledgeops_anonymous=r04-anonymous-fixture; Path=/; HttpOnly; SameSite=Lax; Max-Age=7776000'
   const auth = {
     environment: { WEB_ORIGIN: webOrigin },
     completeLogin: vi.fn<AuthService['completeLogin']>(),
@@ -34,6 +36,7 @@ async function createFixture() {
     reply,
     webOrigin,
     sessionCookie,
+    anonymousCookie,
     clearedStateCookie,
     invalidStateError: new LoginFailure('invalid-state'),
     unexpectedError: new Error('FIXTURE_ONLY_INTERNAL_DETAIL_DO_NOT_EXPOSE'),
@@ -53,7 +56,10 @@ afterEach(async () => {
 // 每题的 f 都是全新夹具。保留测试名称；用你的模拟、调用和断言替换 TODO 抛错。
 describe('R04 GitHub callback Controller', () => {
   it('successful callback sets the session and redirects to the workspace', async () => {
-    f.auth.completeLogin.mockResolvedValue(f.sessionCookie)
+    f.auth.completeLogin.mockResolvedValue({
+      sessionCookie: f.sessionCookie,
+      anonymousCookie: f.anonymousCookie,
+    })
     await f.controller.callback(f.query, f.request, f.response)
     expect(f.auth.completeLogin).toHaveBeenCalledTimes(1)
     expect(f.auth.completeLogin).toHaveBeenCalledWith(f.query, f.request)
@@ -64,7 +70,7 @@ describe('R04 GitHub callback Controller', () => {
       302,
       expect.objectContaining({
         Location: `${f.webOrigin}/app/plan`,
-        'Set-Cookie': [f.clearedStateCookie, f.sessionCookie],
+        'Set-Cookie': [f.clearedStateCookie, f.sessionCookie, f.anonymousCookie],
         'Cache-Control': 'no-store',
         'Referrer-Policy': 'no-referrer',
         'X-Content-Type-Options': 'nosniff',

@@ -5,7 +5,7 @@ import {
   type StartTaskInput,
   type StartTaskResponse,
 } from '@knowledgeops/contracts'
-import { Prisma, type DatabaseClient } from '@knowledgeops/database'
+import { Prisma, recordProductEvent, type DatabaseClient } from '@knowledgeops/database'
 import { requestCourseGenerationForTask } from '../courses/course-generation.repository.js'
 
 import {
@@ -24,6 +24,7 @@ export class PlanLifecycleRepository {
     private readonly database: DatabaseClient,
     private readonly clock: Clock = () => new Date(),
     private readonly courseGenerationTimeoutMs = 180_000,
+    private readonly appVersion = 'development',
   ) {}
 
   async archivePlan(planId: string, actorUserId: string): Promise<ArchivePlanResponse> {
@@ -113,6 +114,14 @@ export class PlanLifecycleRepository {
           confirmedAt,
           this.courseGenerationTimeoutMs,
         )
+      await recordProductEvent(transaction, {
+        eventName: 'plan_confirmed',
+        userId: actorUserId,
+        planId: plan.id,
+        appVersion: this.appVersion,
+        occurredAt: confirmedAt,
+        deduplicationKey: `plan-confirmed:${plan.id}`,
+      })
 
       return this.readConfirmedPlan(transaction, plan.id, confirmedAt)
     })
@@ -217,6 +226,16 @@ export class PlanLifecycleRepository {
 
       if (updated.count !== 1) {
         throw new InvalidPlanLifecycleStateError('Task state changed while it was being started')
+      }
+      if (task.type === 'COURSE') {
+        await recordProductEvent(transaction, {
+          eventName: 'course_started',
+          userId: actorUserId,
+          planId: task.stage.plan.id,
+          taskId: task.id,
+          appVersion: this.appVersion,
+          deduplicationKey: `course-started:${task.id}`,
+        })
       }
 
       return {

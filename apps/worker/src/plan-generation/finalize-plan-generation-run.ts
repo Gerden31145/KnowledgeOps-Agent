@@ -1,6 +1,6 @@
 import type { PlanGenerationOutput } from '@knowledgeops/agent-core'
 import type { PlanGenerationRunState } from '@knowledgeops/contracts'
-import type { DatabaseClient } from '@knowledgeops/database'
+import { recordProductEvent, type DatabaseClient } from '@knowledgeops/database'
 import { ensureRequiredFollowUpCriterion } from '../verification/ensure-required-follow-up-criterion.js'
 
 export interface FinalizePlanGenerationRunCommand {
@@ -46,7 +46,10 @@ export class PlanGenerationSuccessFinalizerNotImplementedError extends Error {
  * transaction body remains the independent Stage 2 core handwrite task.
  */
 export class FinalizePlanGenerationRun implements PlanGenerationSuccessFinalizer {
-  constructor(private readonly database: DatabaseClient) {}
+  constructor(
+    private readonly database: DatabaseClient,
+    private readonly appVersion = 'development',
+  ) {}
 
   async execute(
     command: FinalizePlanGenerationRunCommand,
@@ -225,6 +228,18 @@ export class FinalizePlanGenerationRun implements PlanGenerationSuccessFinalizer
           where: {
             id: command.generationRunId,
           },
+        })
+        const goal = await tx.learningGoal.findUniqueOrThrow({
+          where: { id: command.goalId },
+          select: { userId: true },
+        })
+        await recordProductEvent(tx, {
+          eventName: 'plan_ready',
+          userId: goal.userId,
+          planId: plan.id,
+          appVersion: this.appVersion,
+          occurredAt: command.finishedAt,
+          deduplicationKey: `plan-ready:${plan.id}`,
         })
 
         isFinalized = Boolean(plan)

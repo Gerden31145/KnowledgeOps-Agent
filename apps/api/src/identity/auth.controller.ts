@@ -12,9 +12,9 @@ export class AuthController {
 
   @PublicRoute()
   @Get('github/login')
-  login(@Req() request: AuthRequest, @Res() response: ServerResponse): void {
-    const attempt = this.auth.beginLogin(request)
-    this.redirect(response, attempt.location, [attempt.cookie])
+  async login(@Req() request: AuthRequest, @Res() response: ServerResponse): Promise<void> {
+    const attempt = await this.auth.beginLogin(request)
+    this.redirect(response, attempt.location, [attempt.cookie, attempt.anonymousCookie])
   }
 
   @PublicRoute()
@@ -25,10 +25,11 @@ export class AuthController {
     @Res() response: ServerResponse,
   ): Promise<void> {
     try {
-      const cookie = await this.auth.completeLogin(query, request)
+      const completed = await this.auth.completeLogin(query, request)
       this.redirect(response, `${this.auth.environment.WEB_ORIGIN}/app/plan`, [
         this.auth.clearCookie('state'),
-        cookie,
+        completed.sessionCookie,
+        completed.anonymousCookie,
       ])
     } catch (error: unknown) {
       const reason = error instanceof LoginFailure ? error.reason : 'session-unavailable'
@@ -48,7 +49,7 @@ export class AuthController {
   async logout(@Req() request: AuthRequest, @Res() response: ServerResponse): Promise<void> {
     await this.auth.logout(request)
     response.writeHead(204, {
-      'Set-Cookie': this.auth.clearCookie('session'),
+      'Set-Cookie': [this.auth.clearCookie('session'), this.auth.freshAnonymousIdentity().cookie],
       'Cache-Control': 'no-store',
     })
     response.end()

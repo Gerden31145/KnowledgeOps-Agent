@@ -11,7 +11,7 @@ import {
   type CourseExerciseSubmissionStatus,
   type ExerciseSetBody,
 } from '@knowledgeops/contracts'
-import type { DatabaseClient } from '@knowledgeops/database'
+import { recordProductEvent, type DatabaseClient } from '@knowledgeops/database'
 import { z } from 'zod'
 
 import { unlockDependentTasks } from '../verification/unlock-dependent-tasks.js'
@@ -75,7 +75,10 @@ const submissionInclude = {
 } as const
 
 export class CourseExerciseExecutionRepository {
-  constructor(private readonly database: DatabaseClient) {}
+  constructor(
+    private readonly database: DatabaseClient,
+    private readonly appVersion = 'development',
+  ) {}
 
   async claimForExecution(
     submissionId: string,
@@ -250,7 +253,19 @@ export class CourseExerciseExecutionRepository {
           version: { increment: 1 },
         },
       })
-      if (parsedReport.passed) await unlockDependentTasks(tx, task.id, task.stage.plan.id)
+      if (parsedReport.passed) {
+        await unlockDependentTasks(tx, task.id, task.stage.plan.id)
+        await recordProductEvent(tx, {
+          eventName: 'course_passed',
+          userId,
+          planId: task.stage.plan.id,
+          taskId: task.id,
+          appVersion: this.appVersion,
+          occurredAt: completedAt,
+          deduplicationKey: `course-passed:${task.id}`,
+          attributes: { submissionId: submission.id },
+        })
+      }
       return { status: 'RECORDED', submissionStatus: 'SUCCEEDED' }
     })
   }

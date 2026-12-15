@@ -1,5 +1,10 @@
 export { createDatabaseClient, type DatabaseClient } from './client.js'
 export {
+  linkAnalyticsIdentity,
+  recordProductEvent,
+  type ProductEventRecord,
+} from './product-events.js'
+export {
   AcceptanceCriterionType,
   AgentRunKind,
   AgentRunState,

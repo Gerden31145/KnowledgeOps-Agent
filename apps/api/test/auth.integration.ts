@@ -34,6 +34,7 @@ describe('R04 database sessions and authenticated HTTP ownership', () => {
   const githubId = String(Date.now() * 1000 + Math.floor(Math.random() * 1000))
   let app: INestApplication
   let baseUrl: string
+  const anonymousIds = new Set<string>()
 
   beforeAll(async () => {
     await database.client.user.createMany({
@@ -85,6 +86,9 @@ describe('R04 database sessions and authenticated HTTP ownership', () => {
 
   afterAll(async () => {
     try {
+      await database.client.productEvent.deleteMany({
+        where: { anonymousId: { in: [...anonymousIds] } },
+      })
       await database.client.learningGoal.deleteMany({ where: { id: goalId } })
       await database.client.user.deleteMany({ where: { id: { in: [ownerId, otherId] } } })
     } finally {
@@ -158,18 +162,36 @@ describe('R04 database sessions and authenticated HTTP ownership', () => {
       .mockResolvedValueOnce(Response.json({ access_token: 'fixture-token', token_type: 'bearer' }))
       .mockResolvedValueOnce(Response.json({ id: Number(githubId), login: 'r04-fixture-renamed' }))
     const auth = new AuthService(database, environment, upstream)
-    const attempt = auth.beginLogin(request())
+    const attempt = await auth.beginLogin(request())
+    const anonymousId = attempt.anonymousCookie.match(/knowledgeops_anonymous=([^;]+)/)![1]!
+    anonymousIds.add(anonymousId)
     const state = new URL(attempt.location).searchParams.get('state')!
     const newCookie = await auth.completeLogin(
       { state, code: 'fixture-code' },
       request(`${attempt.cookie.split(';')[0]}; knowledgeops_session=${ownerToken}`),
     )
+    expect(newCookie.anonymousCookie).not.toContain(anonymousId)
+    expect(
+      await database.client.analyticsIdentityLink.findUniqueOrThrow({
+        where: { anonymousId },
+      }),
+    ).toMatchObject({ userId: ownerId })
+    expect(
+      await database.client.productEvent.count({
+        where: { anonymousId, eventName: 'login_started' },
+      }),
+    ).toBe(1)
+    expect(
+      await database.client.productEvent.count({
+        where: { anonymousId, userId: ownerId, eventName: 'login_succeeded' },
+      }),
+    ).toBe(1)
     expect(await database.client.user.count({ where: { githubUserId: githubId } })).toBe(1)
     expect(
       await database.client.session.findUnique({ where: { tokenHash: hashToken(ownerToken) } }),
     ).toBeNull()
     await expect(
-      new AuthService(database, environment).requireUser(request(newCookie)),
+      new AuthService(database, environment).requireUser(request(newCookie.sessionCookie)),
     ).resolves.toMatchObject({ id: ownerId, githubLogin: 'r04-fixture-renamed' })
   })
 
@@ -178,6 +200,7 @@ describe('R04 database sessions and authenticated HTTP ownership', () => {
     // Force an FK failure for synthetic data only, without altering the product schema.
     const failingDatabase = {
       client: {
+        productEvent: database.client.productEvent,
         $transaction: (work: (tx: unknown) => Promise<unknown>) =>
           database.client.$transaction(async (tx) =>
             work({
@@ -202,13 +225,20 @@ describe('R04 database sessions and authenticated HTTP ownership', () => {
       .mockResolvedValueOnce(Response.json({ access_token: 'fixture-token', token_type: 'bearer' }))
       .mockResolvedValueOnce(Response.json({ id: Number(githubId), login: 'should-roll-back' }))
     const auth = new AuthService(failingDatabase, environment, upstream)
-    const attempt = auth.beginLogin(request())
+    const attempt = await auth.beginLogin(request())
+    const anonymousId = attempt.anonymousCookie.match(/knowledgeops_anonymous=([^;]+)/)![1]!
+    anonymousIds.add(anonymousId)
     await expect(
       auth.completeLogin(
         { state: new URL(attempt.location).searchParams.get('state'), code: 'fixture-code' },
         request(attempt.cookie.split(';')[0]),
       ),
     ).rejects.toMatchObject({ reason: 'session-unavailable' })
+    expect(
+      await database.client.productEvent.count({
+        where: { anonymousId, eventName: 'login_failed' },
+      }),
+    ).toBe(1)
     expect(
       (await database.client.user.findUniqueOrThrow({ where: { id: ownerId } })).githubLogin,
     ).toBe(before.githubLogin)

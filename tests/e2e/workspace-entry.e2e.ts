@@ -34,7 +34,11 @@ test('访客表单保留输入，登录回到已有计划且不会自动生成',
   await a.context.clearCookies()
   const writes: string[] = []
   a.page.on('request', (request) => {
-    if (request.url().startsWith(apiOrigin) && request.method() === 'POST')
+    if (
+      request.url().startsWith(apiOrigin) &&
+      request.url() !== `${apiOrigin}/product-events` &&
+      request.method() === 'POST'
+    )
       writes.push(request.url())
   })
   expect((await a.context.request.get(`${apiOrigin}/plans`)).status()).toBe(401)

@@ -295,6 +295,14 @@ describe('M7 queued course question execution', () => {
       await expect(
         exerciseProcessor().process({ submissionId: accepted.id }),
       ).resolves.toMatchObject({ status: 'SUCCEEDED' })
+      await expect(
+        exerciseProcessor().process({ submissionId: accepted.id }),
+      ).resolves.toMatchObject({ status: 'SKIPPED', reason: 'TERMINAL' })
+      expect(
+        await database.productEvent.count({
+          where: { deduplicationKey: `course-passed:${taskId}`, userId, taskId },
+        }),
+      ).toBe(1)
       expect(
         await database.courseExerciseSubmission.findUniqueOrThrow({ where: { id: accepted.id } }),
       ).toMatchObject({
@@ -328,6 +336,9 @@ describe('M7 queued course question execution', () => {
         version: 1,
       })
       expect(
+        await database.productEvent.count({ where: { eventName: 'course_passed', taskId } }),
+      ).toBe(0)
+      expect(
         await database.courseKnowledgeEvidence.count({ where: { submissionId: first.id } }),
       ).toBe(5)
       expect(await database.knowledgeMastery.findFirstOrThrow({ where: { userId } })).toMatchObject(
@@ -345,6 +356,12 @@ describe('M7 queued course question execution', () => {
         state: 'PASSED',
         version: 2,
       })
+      expect(
+        await database.productEvent.count({ where: { eventName: 'course_passed', taskId } }),
+      ).toBe(1)
+      expect(
+        await database.productEvent.count({ where: { eventName: 'exercise_submitted', taskId } }),
+      ).toBe(2)
       expect(
         await database.courseKnowledgeEvidence.count({ where: { submissionId: retry.id } }),
       ).toBe(0)

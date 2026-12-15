@@ -62,8 +62,9 @@ const planGenerationPortProvider: Provider<PlanGenerationPort> = {
 
 const planGenerationFinalizerProvider: Provider<PlanGenerationSuccessFinalizer> = {
   provide: PLAN_GENERATION_SUCCESS_FINALIZER,
-  inject: [DatabaseService],
-  useFactory: (database: DatabaseService) => new FinalizePlanGenerationRun(database.client),
+  inject: [DatabaseService, WORKER_ENVIRONMENT],
+  useFactory: (database: DatabaseService, environment: WorkerEnvironment) =>
+    new FinalizePlanGenerationRun(database.client, environment.APP_VERSION),
 }
 
 const planGenerationJobProcessorProvider: Provider<PlanGenerationJobProcessor> = {
@@ -161,7 +162,7 @@ const courseGenerationJobProcessorProvider: Provider<CourseGenerationJobProcesso
         ...(environment.OPENAI_API_KEY ? { apiKey: environment.OPENAI_API_KEY } : {}),
         ...(environment.OPENAI_BASE_URL ? { baseUrl: environment.OPENAI_BASE_URL } : {}),
       }),
-      new FinalizeCourseGenerationRun(database.client),
+      new FinalizeCourseGenerationRun(database.client, environment.APP_VERSION),
     ),
 }
 const courseQuestionRepositoryProvider: Provider<CourseQuestionExecutionRepository> = {
@@ -185,15 +186,16 @@ const courseQuestionProcessorProvider: Provider<CourseQuestionJobProcessor> = {
 }
 const courseExerciseRepositoryProvider: Provider<CourseExerciseExecutionRepository> = {
   provide: CourseExerciseExecutionRepository,
-  inject: [DatabaseService],
-  useFactory: (database: DatabaseService) => new CourseExerciseExecutionRepository(database.client),
+  inject: [DatabaseService, WORKER_ENVIRONMENT],
+  useFactory: (database: DatabaseService, environment: WorkerEnvironment) =>
+    new CourseExerciseExecutionRepository(database.client, environment.APP_VERSION),
 }
 const courseExerciseProcessorProvider: Provider<CourseExerciseJobProcessor> = {
   provide: CourseExerciseJobProcessor,
   inject: [DatabaseService, WORKER_ENVIRONMENT],
   useFactory: (database: DatabaseService, environment: WorkerEnvironment) =>
     new CourseExerciseJobProcessor(
-      new CourseExerciseExecutionRepository(database.client),
+      new CourseExerciseExecutionRepository(database.client, environment.APP_VERSION),
       new LangChainCourseExerciseVerifier({
         structuredOutputMethod: environment.PLAN_GENERATION_OUTPUT_METHOD,
         ...(environment.OPENAI_API_KEY ? { apiKey: environment.OPENAI_API_KEY } : {}),

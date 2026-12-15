@@ -3,7 +3,7 @@ import {
   type LearningGoalInput,
   type LearningGoalResponse,
 } from '@knowledgeops/contracts'
-import type { DatabaseClient } from '@knowledgeops/database'
+import { recordProductEvent, type DatabaseClient } from '@knowledgeops/database'
 
 export interface CreateLearningGoalCommand {
   actorUserId: string
@@ -13,7 +13,10 @@ export interface CreateLearningGoalCommand {
 }
 
 export class LearningGoalRepository {
-  constructor(private readonly database: DatabaseClient) {}
+  constructor(
+    private readonly database: DatabaseClient,
+    private readonly appVersion = 'development',
+  ) {}
 
   async create(command: CreateLearningGoalCommand): Promise<LearningGoalResponse> {
     const goal = await this.database.$transaction(async (transaction) => {
@@ -28,7 +31,7 @@ export class LearningGoalRepository {
         },
       })
 
-      return transaction.learningGoal.create({
+      const created = await transaction.learningGoal.create({
         data: {
           userId: command.actorUserId,
           title: command.input.title,
@@ -46,6 +49,15 @@ export class LearningGoalRepository {
           createdAt: true,
         },
       })
+      await recordProductEvent(transaction, {
+        eventName: 'learning_goal_created',
+        userId: command.actorUserId,
+        appVersion: this.appVersion,
+        occurredAt: command.createdAt,
+        deduplicationKey: `learning-goal-created:${created.id}`,
+        attributes: { goalId: created.id },
+      })
+      return created
     })
 
     return learningGoalResponseSchema.parse({

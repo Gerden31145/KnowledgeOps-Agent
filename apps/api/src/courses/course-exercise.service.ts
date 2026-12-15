@@ -8,7 +8,7 @@ import {
   type CourseExerciseSubmissionHistoryResponse,
   type SubmitCourseExerciseInput,
 } from '@knowledgeops/contracts'
-import { Prisma, type DatabaseClient } from '@knowledgeops/database'
+import { Prisma, recordProductEvent, type DatabaseClient } from '@knowledgeops/database'
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 
@@ -23,6 +23,7 @@ export class CourseExerciseService {
   constructor(
     private readonly database: DatabaseClient,
     private readonly clock: () => Date = () => new Date(),
+    private readonly appVersion = 'development',
   ) {}
 
   async submit(
@@ -42,7 +43,7 @@ export class CourseExerciseService {
           select: {
             state: true,
             version: true,
-            stage: { select: { plan: { select: { status: true } } } },
+            stage: { select: { plan: { select: { id: true, status: true } } } },
             course: {
               select: {
                 status: true,
@@ -111,6 +112,16 @@ export class CourseExerciseService {
             occurredAt: now,
             availableAt: now,
           },
+        })
+        await recordProductEvent(tx, {
+          eventName: 'exercise_submitted',
+          userId,
+          planId: task.stage.plan.id,
+          taskId,
+          appVersion: this.appVersion,
+          occurredAt: now,
+          deduplicationKey: `exercise-submitted:${submission.id}`,
+          attributes: { submissionId: submission.id },
         })
         return toResponse(submission)
       })

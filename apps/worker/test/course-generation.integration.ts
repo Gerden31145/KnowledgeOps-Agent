@@ -80,8 +80,20 @@ describe('M7 course learning package persistence', () => {
       expect(tasks).toHaveLength(3)
       expect(tasks.every((task) => task.type === 'COURSE' && task.course)).toBe(true)
       expect(await database.knowledgePoint.count({ where: { planId: plan.id } })).toBe(3)
+      expect(
+        await database.productEvent.count({
+          where: { deduplicationKey: `plan-ready:${plan.id}`, userId },
+        }),
+      ).toBe(1)
 
-      await new PlanLifecycleRepository(database).confirmPlan(plan.id, userId)
+      const lifecycle = new PlanLifecycleRepository(database)
+      await lifecycle.confirmPlan(plan.id, userId)
+      await lifecycle.confirmPlan(plan.id, userId)
+      expect(
+        await database.productEvent.count({
+          where: { deduplicationKey: `plan-confirmed:${plan.id}`, userId },
+        }),
+      ).toBe(1)
       const firstTask = tasks[0]!.id
       const initialRun = await database.courseGenerationRun.findFirstOrThrow({
         where: { course: { task: { id: firstTask, state: 'READY' } } },
@@ -104,6 +116,11 @@ describe('M7 course learning package persistence', () => {
         reason: 'TERMINAL',
       })
       expect(generate).toHaveBeenCalledOnce()
+      expect(
+        await database.productEvent.count({
+          where: { deduplicationKey: `course-ready:${firstTask}`, userId, planId: plan.id },
+        }),
+      ).toBe(1)
       const saved = await database.course.findUniqueOrThrow({
         where: { id: initialRun.courseId },
         include: { versions: { include: { exerciseSet: true } } },
@@ -116,9 +133,18 @@ describe('M7 course learning package persistence', () => {
       expect(saved.versions[0]!.exerciseSet?.body).toEqual(
         JSON.parse(JSON.stringify(validCourseLearningPackage.exercises)),
       )
-      await expect(
-        new PlanLifecycleRepository(database).startTask(firstTask, userId, {}),
-      ).resolves.toMatchObject({ state: 'IN_PROGRESS', targetPath: null })
+      await expect(lifecycle.startTask(firstTask, userId, {})).resolves.toMatchObject({
+        state: 'IN_PROGRESS',
+        targetPath: null,
+      })
+      await expect(lifecycle.startTask(firstTask, userId, {})).resolves.toMatchObject({
+        state: 'IN_PROGRESS',
+      })
+      expect(
+        await database.productEvent.count({
+          where: { deduplicationKey: `course-started:${firstTask}`, userId, planId: plan.id },
+        }),
+      ).toBe(1)
     } finally {
       await database.user.delete({ where: { id: userId } })
     }

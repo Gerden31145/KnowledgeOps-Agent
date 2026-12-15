@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common'
 
 import { AppController } from './app.controller.js'
+import { AnalyticsModule } from './analytics/analytics.module.js'
 import { ConfigModule } from './config/config.module.js'
 import { CoursesModule } from './courses/courses.module.js'
 import { DatabaseModule } from './database/database.module.js'
@@ -18,6 +19,7 @@ import { NoteVerificationModule } from './verification/note-verification.module.
     ConfigModule,
     DatabaseModule,
     IdentityModule,
+    AnalyticsModule,
     LearningGoalsModule,
     HealthModule,
     PlanGenerationModule,

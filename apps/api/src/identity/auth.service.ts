@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   HttpException,
   ConflictException,
@@ -6,6 +6,7 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common'
+import { linkAnalyticsIdentity, recordProductEvent } from '@knowledgeops/database'
 import { z } from 'zod'
 
 import type { ApiEnvironment } from '../config/environment.js'
@@ -37,24 +38,47 @@ const githubUserSchema = z.object({
   id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   login: z.string().min(1).max(100),
 })
+const ANONYMOUS_TTL_SECONDS = 90 * 24 * 60 * 60
+
 export class LoginFailure extends Error {
   constructor(
     readonly reason:
       'invalid-state' | 'access-denied' | 'github-unavailable' | 'session-unavailable',
+    readonly attemptId?: string,
+    readonly anonymousId?: string,
   ) {
     super(reason)
   }
 }
 
+interface LoginAttempt {
+  verifier: string
+  expiresAt: number
+  attemptId: string
+  anonymousId: string
+}
+
+export interface StartedLogin {
+  location: string
+  cookie: string
+  anonymousCookie: string
+}
+
+export interface CompletedLogin {
+  sessionCookie: string
+  anonymousCookie: string
+}
+
 @Injectable()
 export class AuthService {
-  private readonly attempts = new Map<string, { verifier: string; expiresAt: number }>()
+  private readonly attempts = new Map<string, LoginAttempt>()
   private readonly startsByAddress = new Map<string, { count: number; expiresAt: number }>()
   // 仅用于用户主动绑定时的 GitHub 权限核验，不持久化、不发送至浏览器。
   private readonly githubGrants = new Map<string, { token: string; expiresAt: number }>()
   readonly secure: boolean
   readonly sessionCookieName: string
   readonly stateCookieName: string
+  readonly anonymousCookieName: string
 
   constructor(
     private readonly database: DatabaseService,
@@ -66,10 +90,13 @@ export class AuthService {
       environment.NODE_ENV === 'production'
     this.sessionCookieName = this.secure ? '__Host-knowledgeops_session' : 'knowledgeops_session'
     this.stateCookieName = this.secure ? '__Host-knowledgeops_oauth' : 'knowledgeops_oauth'
+    this.anonymousCookieName = this.secure
+      ? '__Host-knowledgeops_anonymous'
+      : 'knowledgeops_anonymous'
   }
 
-  // 1. 已学过的 OAuth 入口：本 API 进程保存短期尝试，Cookie 绑定发起浏览器。
-  beginLogin(request: AuthRequest): { location: string; cookie: string } {
+  // OAuth 入口保存短期尝试，Cookie 绑定发起浏览器；分析 ID 不包含 state 或凭据。
+  async beginLogin(request: AuthRequest): Promise<StartedLogin> {
     const config = this.githubConfig()
     const now = Date.now()
     for (const [key, value] of this.attempts) if (value.expiresAt <= now) this.attempts.delete(key)
@@ -92,7 +119,14 @@ export class AuthService {
     if (previous) this.attempts.delete(hashToken(previous))
     const state = opaqueToken()
     const verifier = opaqueToken()
-    this.attempts.set(hashToken(state), { verifier, expiresAt: now + OAUTH_TTL_SECONDS * 1000 })
+    const attemptId = randomUUID()
+    const anonymous = this.anonymousIdentity(request)
+    this.attempts.set(hashToken(state), {
+      verifier,
+      expiresAt: now + OAUTH_TTL_SECONDS * 1000,
+      attemptId,
+      anonymousId: anonymous.anonymousId,
+    })
     const url = new URL('https://github.com/login/oauth/authorize')
     url.search = new URLSearchParams({
       client_id: config.clientId,
@@ -101,13 +135,42 @@ export class AuthService {
       code_challenge: createHash('sha256').update(verifier).digest('base64url'),
       code_challenge_method: 'S256',
     }).toString()
+    await recordProductEvent(this.database.client, {
+      eventName: 'login_started',
+      anonymousId: anonymous.anonymousId,
+      appVersion: this.environment.APP_VERSION,
+      deduplicationKey: `login-started:${attemptId}`,
+      attributes: { attemptId },
+    })
     return {
       location: url.toString(),
       cookie: authCookie(this.stateCookieName, state, OAUTH_TTL_SECONDS, this.secure),
+      anonymousCookie: anonymous.cookie,
     }
   }
 
-  async completeLogin(query: unknown, request: AuthRequest): Promise<string> {
+  async completeLogin(query: unknown, request: AuthRequest): Promise<CompletedLogin> {
+    try {
+      return await this.finishLogin(query, request)
+    } catch (error: unknown) {
+      if (error instanceof LoginFailure && error.anonymousId) {
+        await recordProductEvent(this.database.client, {
+          eventName: 'login_failed',
+          anonymousId: error.anonymousId,
+          appVersion: this.environment.APP_VERSION,
+          ...(error.attemptId
+            ? {
+                deduplicationKey: `login-failed:${error.attemptId}`,
+                attributes: { attemptId: error.attemptId, reason: error.reason },
+              }
+            : { attributes: { reason: error.reason } }),
+        }).catch(() => undefined)
+      }
+      throw error
+    }
+  }
+
+  private async finishLogin(query: unknown, request: AuthRequest): Promise<CompletedLogin> {
     const parsed = callbackSchema.safeParse(query)
     const state = parsed.success ? parsed.data.state : undefined
     const key = state ? hashToken(state) : ''
@@ -122,16 +185,23 @@ export class AuthService {
     }
     // 在第一个 await 前消费：并发/重放也不能二次换令牌或建立会话。
     this.attempts.delete(key)
-    if (parsed.data.error) throw new LoginFailure('access-denied')
-    if (!parsed.data.code) throw new LoginFailure('invalid-state')
-    const { user: githubUser, grant } = await this.exchangeIdentity(
-      parsed.data.code,
-      attempt.verifier,
-    )
+    if (parsed.data.error)
+      throw new LoginFailure('access-denied', attempt.attemptId, attempt.anonymousId)
+    if (!parsed.data.code)
+      throw new LoginFailure('invalid-state', attempt.attemptId, attempt.anonymousId)
+    let identity: Awaited<ReturnType<AuthService['exchangeIdentity']>>
+    try {
+      identity = await this.exchangeIdentity(parsed.data.code, attempt.verifier)
+    } catch (error: unknown) {
+      if (error instanceof LoginFailure)
+        throw new LoginFailure(error.reason, attempt.attemptId, attempt.anonymousId)
+      throw error
+    }
+    const { user: githubUser, grant } = identity
     const token = opaqueToken()
     const previous = readCookie(request, this.sessionCookieName)
 
-    // 2. 新概念：GitHub 身份对应本项目 User；只持久化随机会话凭据的哈希。
+    // GitHub 身份对应本项目 User；只持久化随机会话凭据的哈希。
     try {
       await this.database.client.$transaction(async (tx) => {
         const user = await tx.user.upsert({
@@ -148,16 +218,51 @@ export class AuthService {
             expiresAt: new Date(Date.now() + SESSION_TTL_SECONDS * 1000),
           },
         })
+        const linked = await linkAnalyticsIdentity(tx, attempt.anonymousId, user.id)
+        await recordProductEvent(tx, {
+          eventName: 'login_succeeded',
+          ...(linked ? { anonymousId: attempt.anonymousId } : {}),
+          userId: user.id,
+          appVersion: this.environment.APP_VERSION,
+          deduplicationKey: `login-succeeded:${attempt.attemptId}`,
+          attributes: { attemptId: attempt.attemptId },
+        })
       })
     } catch {
-      throw new LoginFailure('session-unavailable')
+      throw new LoginFailure('session-unavailable', attempt.attemptId, attempt.anonymousId)
     }
     if (previous) this.githubGrants.delete(hashToken(previous))
     this.pruneGrants()
     if (this.githubGrants.size >= 200)
       this.githubGrants.delete(this.githubGrants.keys().next().value!)
     this.githubGrants.set(hashToken(token), grant)
-    return authCookie(this.sessionCookieName, token, SESSION_TTL_SECONDS, this.secure)
+    return {
+      sessionCookie: authCookie(this.sessionCookieName, token, SESSION_TTL_SECONDS, this.secure),
+      anonymousCookie: this.freshAnonymousIdentity().cookie,
+    }
+  }
+
+  anonymousIdentity(request: AuthRequest): { anonymousId: string; cookie: string } {
+    const anonymousId = readCookie(request, this.anonymousCookieName)
+    if (anonymousId)
+      return {
+        anonymousId,
+        cookie: authCookie(
+          this.anonymousCookieName,
+          anonymousId,
+          ANONYMOUS_TTL_SECONDS,
+          this.secure,
+        ),
+      }
+    return this.freshAnonymousIdentity()
+  }
+
+  freshAnonymousIdentity(): { anonymousId: string; cookie: string } {
+    const anonymousId = opaqueToken()
+    return {
+      anonymousId,
+      cookie: authCookie(this.anonymousCookieName, anonymousId, ANONYMOUS_TTL_SECONDS, this.secure),
+    }
   }
 
   async requireGitHubToken(request: AuthRequest): Promise<string> {
@@ -180,10 +285,19 @@ export class AuthService {
     }
   }
 
-  // 3. 后续请求不再询问 GitHub：用 Cookie 查 PostgreSQL，每个请求最多查一次。
+  // 后续请求不再询问 GitHub：用 Cookie 查 PostgreSQL，每个请求最多查一次。
   requireUser(request: AuthRequest): Promise<AuthUser> {
     request.sessionUser ??= this.lookupUser(request)
     return request.sessionUser
+  }
+
+  async optionalUser(request: AuthRequest): Promise<AuthUser | null> {
+    try {
+      return await this.requireUser(request)
+    } catch (error: unknown) {
+      if (error instanceof UnauthorizedException) return null
+      throw error
+    }
   }
 
   // 长连接不能一直复用建连时的 Promise；每轮读取前重新检查数据库会话。

@@ -29,6 +29,11 @@ function fixture() {
       deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
       findUnique: vi.fn(),
     },
+    productEvent: { createMany: vi.fn().mockResolvedValue({ count: 1 }) },
+    analyticsIdentityLink: {
+      createMany: vi.fn().mockResolvedValue({ count: 1 }),
+      findUnique: vi.fn(),
+    },
   }
   const database = {
     client: { ...tx, $transaction: vi.fn(async (operation) => operation(tx)) },
@@ -40,11 +45,12 @@ function fixture() {
     )
     .mockResolvedValueOnce(Response.json({ id: 123, login: user.githubLogin }))
   const auth = new AuthService(database, environment, upstream)
-  const begin = () => {
-    const attempt = auth.beginLogin(request())
+  const begin = async () => {
+    const attempt = await auth.beginLogin(request())
     return {
       state: new URL(attempt.location).searchParams.get('state')!,
       cookie: attempt.cookie.split(';')[0]!,
+      anonymousCookie: attempt.anonymousCookie,
       location: attempt.location,
     }
   }
@@ -56,7 +62,7 @@ afterEach(() => vi.useRealTimers())
 describe('GitHub identity and persistent session service (not the Controller exercise)', () => {
   it('keeps a short-lived server-only GitHub grant scoped to the new session and clears it on logout', async () => {
     const f = fixture()
-    const attempt = f.begin()
+    const attempt = await f.begin()
     const cookie = await f.auth.completeLogin(
       { state: attempt.state, code: 'fixture-code' },
       request(attempt.cookie),
@@ -65,13 +71,13 @@ describe('GitHub identity and persistent session service (not the Controller exe
       expiresAt: new Date(Date.now() + 3600_000),
       user: f.user,
     })
-    const session = cookie.split(';')[0]!
+    const session = cookie.sessionCookie.split(';')[0]!
     await expect(f.auth.requireGitHubToken(request(session))).resolves.toBe('test-github-token')
     await expect(
       f.auth.requireGitHubToken(request(`knowledgeops_session=${opaqueToken()}`)),
     ).rejects.toMatchObject({ response: { reason: 'GITHUB_AUTH_REQUIRED' } })
     expect(JSON.stringify(f.tx.session.create.mock.calls)).not.toContain('test-github-token')
-    expect(cookie).not.toContain('test-github-token')
+    expect(JSON.stringify(cookie)).not.toContain('test-github-token')
     await f.auth.logout(request(session))
     await expect(f.auth.requireGitHubToken(request(session))).rejects.toMatchObject({
       response: { reason: 'GITHUB_AUTH_REQUIRED' },
@@ -81,12 +87,12 @@ describe('GitHub identity and persistent session service (not the Controller exe
   it('does not treat an expired or restart-lost GitHub grant as an expired project session', async () => {
     vi.useFakeTimers()
     const f = fixture()
-    const attempt = f.begin()
+    const attempt = await f.begin()
     const cookie = await f.auth.completeLogin(
       { state: attempt.state, code: 'fixture-code' },
       request(attempt.cookie),
     )
-    const session = cookie.split(';')[0]!
+    const session = cookie.sessionCookie.split(';')[0]!
     f.tx.session.findUnique.mockResolvedValue({
       expiresAt: new Date(Date.now() + 3600_000),
       user: f.user,
@@ -100,10 +106,10 @@ describe('GitHub identity and persistent session service (not the Controller exe
     })
     await expect(f.auth.requireUser(request(session))).resolves.toEqual(f.user)
   })
-  it('creates independent state/PKCE values and secure host cookies for HTTPS', () => {
+  it('creates independent state/PKCE values and secure host cookies for HTTPS', async () => {
     const f = fixture()
-    const first = f.begin()
-    const second = f.begin()
+    const first = await f.begin()
+    const second = await f.begin()
     expect(first.state).not.toBe(second.state)
     const url = new URL(first.location)
     expect(url.searchParams.get('code_challenge_method')).toBe('S256')
@@ -123,7 +129,7 @@ describe('GitHub identity and persistent session service (not the Controller exe
     'missing-code',
   ])('rejects %s before any upstream or database call', async (kind) => {
     const f = fixture()
-    const attempt = f.begin()
+    const attempt = await f.begin()
     let cookie = attempt.cookie
     const query: Record<string, unknown> = { state: attempt.state, code: 'test-code' }
     if (kind === 'missing-cookie') cookie = ''
@@ -145,13 +151,13 @@ describe('GitHub identity and persistent session service (not the Controller exe
 
   it('upserts only the verified GitHub identity and stores a hash, not either raw token', async () => {
     const f = fixture()
-    const attempt = f.begin()
+    const attempt = await f.begin()
     const previous = opaqueToken()
     const cookie = await f.auth.completeLogin(
       { state: attempt.state, code: 'test-code', userId: 'untrusted' },
       request(`${attempt.cookie}; knowledgeops_session=${previous}`),
     )
-    const token = readCookie(request(cookie), f.auth.sessionCookieName)!
+    const token = readCookie(request(cookie.sessionCookie), f.auth.sessionCookieName)!
     expect(f.tx.user.upsert).toHaveBeenCalledWith({
       where: { githubUserId: '123' },
       create: { githubUserId: '123', githubLogin: f.user.githubLogin },
@@ -164,7 +170,7 @@ describe('GitHub identity and persistent session service (not the Controller exe
       where: { tokenHash: hashToken(previous) },
     })
     expect(JSON.stringify(f.tx.session.create.mock.calls)).not.toContain(token)
-    expect(cookie).not.toContain('test-github-token')
+    expect(JSON.stringify(cookie)).not.toContain('test-github-token')
     const tokenBody = f.upstream.mock.calls[0]![1]!.body as URLSearchParams
     expect(tokenBody.get('code_verifier')).toHaveLength(43)
     expect(f.upstream.mock.calls[1]![1]!.headers).toMatchObject({
@@ -176,9 +182,33 @@ describe('GitHub identity and persistent session service (not the Controller exe
     expect(f.database.client.$transaction).toHaveBeenCalledTimes(1)
   })
 
+  it('does not overwrite another user identity link and rotates the anonymous cookie', async () => {
+    const f = fixture()
+    const attempt = await f.begin()
+    f.tx.analyticsIdentityLink.createMany.mockResolvedValue({ count: 0 })
+    f.tx.analyticsIdentityLink.findUnique.mockResolvedValue({ userId: randomUUID() })
+
+    const completed = await f.auth.completeLogin(
+      { state: attempt.state, code: 'fixture-code' },
+      request(attempt.cookie),
+    )
+
+    expect(f.tx.analyticsIdentityLink.createMany).toHaveBeenCalledOnce()
+    expect(completed.anonymousCookie).not.toBe(attempt.anonymousCookie)
+    const success = f.tx.productEvent.createMany.mock.calls
+      .map(([call]) => call)
+      .find((call) => call.data.eventName === 'login_succeeded')
+    expect(success.data).toMatchObject({
+      anonymousId: null,
+      userId: f.user.id,
+      eventName: 'login_succeeded',
+    })
+    expect(JSON.stringify(success)).not.toContain('test-github-token')
+  })
+
   it('consumes an attempt synchronously so simultaneous callbacks cannot both commit', async () => {
     const f = fixture()
-    const a = f.begin()
+    const a = await f.begin()
     const results = await Promise.allSettled(
       [1, 2].map(() => f.auth.completeLogin({ state: a.state, code: 'code' }, request(a.cookie))),
     )
@@ -203,7 +233,7 @@ describe('GitHub identity and persistent session service (not the Controller exe
           .mockResolvedValueOnce(Response.json({ id: -1, login: 'invalid' }))
       if (kind === 'database')
         vi.spyOn(f.database.client, '$transaction').mockRejectedValue(new Error('test-secret'))
-      const a = f.begin()
+      const a = await f.begin()
       await expect(
         f.auth.completeLogin({ state: a.state, code: 'code' }, request(a.cookie)),
       ).rejects.toMatchObject({
@@ -233,11 +263,13 @@ describe('GitHub identity and persistent session service (not the Controller exe
     await expect(f.auth.requireUser(request())).rejects.toMatchObject({ status: 401 })
   })
 
-  it('bounds login attempts and never falls back to a development identity', () => {
+  it('bounds login attempts and never falls back to a development identity', async () => {
     const f = fixture()
-    for (let i = 0; i < 10; i++) f.begin()
-    expect(() => f.begin()).toThrow('Too many login attempts')
+    for (let i = 0; i < 10; i++) await f.begin()
+    await expect(f.begin()).rejects.toThrow('Too many login attempts')
     const unconfigured = new AuthService(f.database, readApiEnvironment({}), f.upstream)
-    expect(() => unconfigured.beginLogin(request())).toThrow('GitHub login is not configured')
+    await expect(unconfigured.beginLogin(request())).rejects.toThrow(
+      'GitHub login is not configured',
+    )
   })
 })

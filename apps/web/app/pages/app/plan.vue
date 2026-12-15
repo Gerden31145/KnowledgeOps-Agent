@@ -17,7 +17,9 @@ import {
   usePlanQuery,
 } from '../../composables/use-workspace-queries'
 import { KnowledgeOpsApiError } from '../../lib/knowledge-ops-api'
+import { currentProductEventDevice } from '../../lib/product-events'
 import { knowledgeOpsQueryKeys } from '../../lib/query-keys'
+import { useProductEvents } from '../../composables/use-product-events'
 
 import {
   useSessionUser,
@@ -34,6 +36,7 @@ const route = useRoute()
 const router = useRouter()
 const queryClient = useQueryClient()
 const api = usePlanApi()
+const productEvents = useProductEvents()
 const user = useSessionUser()
 const sessionStatus = useWorkspaceSessionStatus()
 const sessionEpoch = useWorkspaceSessionEpoch()
@@ -115,6 +118,32 @@ const canShowForm = computed(
     !sessionIssue.value,
 )
 let draftReady = false
+let formViewReported = false
+function reportGoalFormViewed() {
+  if (!draftReady || formViewReported || !canShowForm.value || sessionStatus.value !== 'anonymous')
+    return
+  formViewReported = true
+  let referrerOrigin: string | null = null
+  try {
+    if (document.referrer) referrerOrigin = new URL(document.referrer).origin
+  } catch {
+    referrerOrigin = null
+  }
+  void productEvents.goalFormViewed({
+    device: currentProductEventDevice(),
+    entryRoute: '/app/plan',
+    referrerOrigin,
+    draftRestored: draftRestored.value,
+  })
+}
+function reportGoalSubmitted() {
+  void productEvents.goalSubmitted({
+    device: currentProductEventDevice(),
+    titleLength: form.title.length,
+    currentLevelLength: form.currentLevel.length,
+    weeklyMinutes: form.weeklyMinutes,
+  })
+}
 onMounted(() => {
   window.scrollTo({ top: 0, left: 0, behavior: 'instant' })
   try {
@@ -138,7 +167,9 @@ onMounted(() => {
     storageIssue.value = '无法恢复本地填写内容，请检查浏览器存储设置。'
   }
   draftReady = true
+  reportGoalFormViewed()
 })
+watch([canShowForm, sessionStatus], reportGoalFormViewed, { flush: 'post' })
 watch(
   form,
   () => {
@@ -249,6 +280,7 @@ async function submitGoal() {
         goalDraftKey,
         JSON.stringify({ ownerId: null, savedAt: Date.now(), form: { ...form } }),
       )
+      reportGoalSubmitted()
       await router.push({ path: '/login', query: { next: '/app/plan' } })
     } catch {
       storageIssue.value = '请允许本站使用会话存储，避免登录时丢失填写内容。'
@@ -277,6 +309,7 @@ async function submitGoal() {
     return
   }
 
+  reportGoalSubmitted()
   try {
     await creation.mutateAsync({ goal: parsed.data, modelId: form.modelId })
   } catch (error: unknown) {

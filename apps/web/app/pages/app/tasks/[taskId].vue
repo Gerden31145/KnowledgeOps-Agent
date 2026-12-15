@@ -9,12 +9,15 @@ import { useCourseApi } from '../../../composables/use-course-api'
 import { useTaskQuery } from '../../../composables/use-course-query'
 import { knowledgeOpsQueryKeys } from '../../../lib/query-keys'
 import { isTransientReadError } from '../../../lib/verification-polling'
+import { currentProductEventDevice } from '../../../lib/product-events'
+import { useProductEvents } from '../../../composables/use-product-events'
 
 definePageMeta({ layout: 'workspace' })
 useHead({ title: '任务详情 · KnowledgeOps Agent' })
 
 const route = useRoute()
 const api = useCourseApi()
+const productEvents = useProductEvents()
 const router = useRouter()
 const taskId = computed(() => {
   const value = route.params.taskId
@@ -57,6 +60,17 @@ const courseTabs = [
 type CourseTab = (typeof courseTabs)[number]['id']
 const courseTab = computed<CourseTab>(() =>
   route.query.tab === 'exercise' ? 'exercise' : 'content',
+)
+watch(
+  () => [task.data.value?.id, task.data.value?.course?.sections, courseTab.value] as const,
+  async ([id, sections, tab]) => {
+    if (!import.meta.client || !id || !sections?.length || tab !== 'content') return
+    await nextTick()
+    if (task.data.value?.id === id && courseTab.value === 'content') {
+      void productEvents.courseContentViewed(id, currentProductEventDevice())
+    }
+  },
+  { flush: 'post', immediate: true },
 )
 async function selectCourseTab(value: CourseTab) {
   await router.replace({ query: { ...route.query, tab: value }, hash: '' })

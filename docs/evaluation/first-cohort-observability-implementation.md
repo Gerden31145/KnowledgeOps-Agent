@@ -1,7 +1,7 @@
 # 首轮用户验证数据监控：实施设计与验收草案
 
 - 日期：2026-12-11。
-- 状态：12—16 小时预算与 V01 首次实现授权已于 2026-12-11 确认；V01 技术验收与学习流程已完成，用户实报投入约 2.5 小时，当前 `DONE`（待本地提交生效）。V02 小手写已按用户决定取消，其余单元未启动。
+- 状态：V01 `DONE`，用户实报投入约 2.5 小时。V02 小手写按用户决定取消；实现、自动验证、导读理解确认与短复述完成，用户实报学习投入约 2 小时，当前 `DOCUMENTING`，尚待本迁移的容器冒烟与本地收尾提交。V03/V04 未启动。
 - 上位决策：[ADR 0007](../adr/0007-first-cohort-observability.md)。
 
 ## 1. 阶段目标与边界
@@ -26,8 +26,8 @@ OUT：
 
 | 单元 | 一个主要目标与可观察结果 | 确认预算 | 当前状态 |
 | --- | --- | --- | --- |
-| V01 版本与异常关联 | 同一 commit 的 Web/API/Worker 异常按 release 可检索，requestId 与日志互通 | 2.5—3.5 小时，含 Sentry 最小入门 | `DONE`（待本地提交生效），实际约 2.5 小时 |
-| V02 行为事件与匿名身份 | 访客提交经 OAuth 合并到本人；核心里程碑幂等落库，多计划和跨用户不串联 | 4—5 小时 | `NOT_STARTED` |
+| V01 版本与异常关联 | 同一 commit 的 Web/API/Worker 异常按 release 可检索，requestId 与日志互通 | 2.5—3.5 小时，含 Sentry 最小入门 | `DONE`，实际约 2.5 小时 |
+| V02 行为事件与匿名身份 | 访客提交经 OAuth 合并到本人；核心里程碑幂等落库，多计划和跨用户不串联 | 4—5 小时 | `DOCUMENTING`，实际约 2 小时，收尾中 |
 | V03 全模型调用账本 | 成功、业务失败、解析失败和用量未知均有可解释的 Token／费用记录 | 3—4 小时 | `NOT_STARTED` |
 | V04 SQL 与测试日演练 | 四类查询输出逐用户明细，合成全链路通过隐私、幂等、故障和部署检查 | 2.5—3.5 小时 | `NOT_STARTED` |
 
@@ -220,6 +220,31 @@ Day 0 默认取第一份计划确认日；Day 2—6 出现至少一个学习事�
 
 最终在 WSL linux/amd64 Docker 中运行 attempt 3 的精确 Web 镜像，隔离端口 13210，不切换生产。通过生产 chunk 中真实 API `request` 函数请求本地模拟 500，产生 `KnowledgeOpsApiError`，requestId 为 `v01-source-map-634a1ee`，真实 Sentry envelope 返回 HTTP 200。用户确认压缩堆栈正确还原到 `apps/web/app/lib/knowledge-ops-api.ts` 及对应行号，真实 source map 映射验收通过。测试容器与临时公开资源副本已清理，旧 CD01 容器及数据保留。生产发布包路径已经代码复核，但实际生产 bundle 打包与 VPS 部署未执行。
 
-V01 已完成本地真实 HTTP 关联、三端装配导读和短复述，当前为 `DONE`（待本地提交生效）。用户经纠正后说明：API 复用合法入站 requestId 或生成新值，将其写入响应 `x-request-id`、请求完成日志及 5xx Sentry tag；Sentry 是不参与业务决策的旁路；三端运行时用 DSN 上报，由 Sentry 服务端结合 CI 已上传的 source map 还原源码位置，生产运行时不持有上传 Token，避免扩大凭据泄露范围。用户实报累计学习投入约 2.5 小时，在 2.5—3.5 小时预算内，不计 AI 编码和 CI 等待。
+V01 已完成本地真实 HTTP 关联、三端装配导读和短复述，当前为 `DONE`。用户经纠正后说明：API 复用合法入站 requestId 或生成新值，将其写入响应 `x-request-id`、请求完成日志及 5xx Sentry tag；Sentry 是不参与业务决策的旁路；三端运行时用 DSN 上报，由 Sentry 服务端结合 CI 已上传的 source map 还原源码位置，生产运行时不持有上传 Token，避免扩大凭据泄露范围。用户实报累计学习投入约 2.5 小时，在 2.5—3.5 小时预算内，不计 AI 编码和 CI 等待。
 
-V01 本地提交成功后完成收尾；下一单元 V02 首次实现授权未给出，不自动启动。未执行生产发布、真实付费模型调用或真实用户数据采集，V02 保持 `NOT_STARTED`。首读入口为 `packages/observability/src/sentry-privacy.ts`、`apps/api/src/observability/unexpected-exception.filter.ts`、`apps/web/nuxt.config.ts`；发布版本流入口为 `scripts/production-release.mjs`。
+V01 本地收尾提交已创建，未推送。用户随后明确授权 V02，当前状态与验证证据见第 9 节。未执行生产发布、真实付费模型调用或真实用户数据采集。V01 首读入口为 `packages/observability/src/sentry-privacy.ts`、`apps/api/src/observability/unexpected-exception.filter.ts`、`apps/web/nuxt.config.ts`；发布版本流入口为 `scripts/production-release.mjs`。
+
+## 9. V02 实施与验证记录（2026-12-15）
+
+### 已实现
+
+- 新增 `product_events` 与 `analytics_identity_links` 两张 PostgreSQL 表及 `20261216090000_product_events` 迁移。事件以 UUID 主键兼作浏览器 `event_id`，可选 `deduplicationKey` 对首次确认、课程阅读、首次通过等业务事实去重；事件只追加，历史匿名事件不回填。本地开发库和独立 E2E 库均已通过 `prisma migrate deploy` 应用迁移。
+- `packages/contracts/src/http/product-event.ts` 用 discriminated union 只接受三类前端事实及各自严格属性；完整 referrer URL、任意路由、正文、Cookie、浏览器声明的 userId／planId 和服务端事件名均被拒绝。`packages/database/src/product-events.ts` 提供同事务追加和身份关联，关联冲突不覆盖旧值。
+- API 的匿名 Cookie 与 Session／OAuth Cookie 分离，使用 43 字符随机不透明值、HttpOnly、SameSite=Lax、生产 Secure 和 90 天 Max-Age。OAuth 开始保存随机 attemptId 并记录开始事件；成功时 User、Session、身份关联和成功事件同事务提交，随后轮换匿名 Cookie；退出也轮换。匿名标识已属于 A 时，登录或识别为 B 不会改写 A 的关联或历史事件。
+- `learning_goal_created`、`plan_confirmed`、`course_started`、`exercise_submitted` 跟 API 权威事务写入；`plan_ready`、`course_ready`、`course_passed` 跟 Worker 原子成功事务写入。`login_started/succeeded/failed` 由 API 记录，事件不保存 state、code、Token、GitHub 正文或上游异常正文。业务未通过和重复终态 Worker 消费不产生 `course_passed`。
+- Web 在确认匿名且目标表单可见后记录 `goal_form_viewed`，草稿保存成功／已登录输入校验通过后记录 `goal_submitted`，READY 课程正文在内容页签完成渲染后记录 `course_content_viewed`。目标正文不进入请求，只有字数、设备、每周分钟等白名单元数据。发送有 3 秒上限，网络、HTTP 和响应契约失败均返回 false，不阻塞业务。课程阅读由服务端按 userId + taskId 去重，刷新和切换页签不增加事件行。
+- 浏览器事件接口沿用现有 Origin 写请求校验与 100kb JSON 上限，增加每地址每分钟 60 次的内存限流；不持久化 IP。课程阅读由 API 根据 Session 和 taskId 查询真实 planId／userId，浏览器不能跨账号指定归属。
+
+### 验证证据
+
+- V02 PostgreSQL 定向集成：5 个文件、32 项通过。覆盖 OAuth 开始／成功／失败与身份关联轮换、LearningGoal 成功事件及隐私、重复 event_id、同匿名 ID 首次表单去重、A/B 身份冲突不覆盖、多计划课程归属、跨用户 404、课程刷新去重、重复确认／开始／Worker 终态、练习提交与重答通过、业务未通过无通过事件，以及事件写失败回滚 LearningGoal 和 User。
+- 完整 `pnpm check` 通过：格式、ESLint、全 workspace／E2E 类型检查、Prisma validate、89 个测试文件共 790 项测试，其中 `tests/deploy/` 28 项通过。完整 `pnpm build` 通过；无 Sentry 上传凭据时仍按 V01 约定关闭 source map，不构成 V02 回归。
+- 独立 Chromium 23 项全部通过，包含新增的“埋点请求失败仍保存草稿并进入登录”和“课程正文真实渲染、刷新、页签切换及跨账号均只保留本人一条事件”。未调用真实付费模型。
+- WSL Docker Compose 按项目既有三文件入口，以合成 `APP_VERSION=v02-local` 执行 `config --quiet` 通过。首次省略 APP_VERSION 和第二次漏掉基础 Compose 文件的调用分别按配置契约失败，未修改文件绕过；最终以文档标准命令通过。
+- 本迁移的完整四镜像构建与容器冒烟尚未执行：现有 `scripts/ci-container-smoke.sh` 限定 GitHub Actions，V01 的旧 CI 证据不覆盖 V02 新迁移。本轮未提交或推送以触发新 CI，因此不宣称 V02 容器冒烟已验收。
+
+### 当前边界与下一步
+
+V02 导读理解确认和短复述已完成，无手写关卡。用户能说明前端 `eventId`、服务端业务去重、匿名 Cookie 关联，以及前端失败不阻塞与关键服务端事件同事务回滚的区别；复述后进一步校准了匿名 Cookie 是轮换而非取消、旧关联保留且历史不回填，以及 API／Worker 都会生成业务去重键。课程浏览改成每次计数的最小修改与定向测试已给参考。用户实报累计学习投入约 2 小时，低于 4—5 小时预算，不据此扩大范围。
+
+V02 当前进入 `DOCUMENTING`，尚待本迁移的四镜像构建／容器冒烟与本地收尾提交；未获提交或推送授权，不提前宣告 `DONE`。90 天清理 SQL／运维说明、四类分析 SQL 和完整测试日演练属于 V04，Token 账本属于 V03，不在本单元提前实现。未执行生产发布、真实测试用户采集或真实付费模型调用。

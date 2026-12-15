@@ -245,6 +245,17 @@ export {
   type ErrorCode,
 } from './http/error-response.js'
 export {
+  PRODUCT_EVENT_NAMES,
+  productEventAcceptedResponseSchema,
+  productEventDeviceSchema,
+  productEventNameSchema,
+  submitProductEventInputSchema,
+  type ProductEventAcceptedResponse,
+  type ProductEventDevice,
+  type ProductEventName,
+  type SubmitProductEventInput,
+} from './http/product-event.js'
+export {
   HEALTH_DEPENDENCIES,
   dependencyHealthSchema,
   healthDependencySchema,

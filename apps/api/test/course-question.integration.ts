@@ -290,7 +290,17 @@ describe('M7 selected-text course question acceptance', () => {
           where: { aggregateId: accepted.id, type: 'COURSE_EXERCISE_REQUESTED' },
         }),
       ).toBe(1)
+      expect(
+        await database.productEvent.count({
+          where: { deduplicationKey: `exercise-submitted:${accepted.id}`, userId, taskId },
+        }),
+      ).toBe(1)
       await expect(service.submit(userId, taskId, command)).resolves.toEqual(accepted)
+      expect(
+        await database.productEvent.count({
+          where: { eventName: 'exercise_submitted', userId, taskId },
+        }),
+      ).toBe(1)
       await expect(
         service.submit(userId, taskId, { ...command, followUpAnswer: '修改后的回答' }),
       ).rejects.toBeInstanceOf(CourseExerciseConflictError)
