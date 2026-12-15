@@ -1,7 +1,7 @@
 # 首轮用户验证数据监控：实施设计与验收草案
 
 - 日期：2026-12-11。
-- 状态：12—16 小时预算与 V01 首次实现授权已于 2026-12-11 确认；V01 本地实现与回归已完成，当前 `RECALL`，托管 Sentry 与容器验收待完成。V02 小手写已按用户决定取消，其余单元未启动。
+- 状态：12—16 小时预算与 V01 首次实现授权已于 2026-12-11 确认；V01 技术验收与学习流程已完成，用户实报投入约 2.5 小时，当前 `DONE`（待本地提交生效）。V02 小手写已按用户决定取消，其余单元未启动。
 - 上位决策：[ADR 0007](../adr/0007-first-cohort-observability.md)。
 
 ## 1. 阶段目标与边界
@@ -26,7 +26,7 @@ OUT：
 
 | 单元 | 一个主要目标与可观察结果 | 确认预算 | 当前状态 |
 | --- | --- | --- | --- |
-| V01 版本与异常关联 | 同一 commit 的 Web/API/Worker 异常按 release 可检索，requestId 与日志互通 | 2.5—3.5 小时，含 Sentry 最小入门 | `RECALL`，托管与容器验收待完成 |
+| V01 版本与异常关联 | 同一 commit 的 Web/API/Worker 异常按 release 可检索，requestId 与日志互通 | 2.5—3.5 小时，含 Sentry 最小入门 | `DONE`（待本地提交生效），实际约 2.5 小时 |
 | V02 行为事件与匿名身份 | 访客提交经 OAuth 合并到本人；核心里程碑幂等落库，多计划和跨用户不串联 | 4—5 小时 | `NOT_STARTED` |
 | V03 全模型调用账本 | 成功、业务失败、解析失败和用量未知均有可解释的 Token／费用记录 | 3—4 小时 | `NOT_STARTED` |
 | V04 SQL 与测试日演练 | 四类查询输出逐用户明细，合成全链路通过隐私、幂等、故障和部署检查 | 2.5—3.5 小时 | `NOT_STARTED` |
@@ -212,10 +212,14 @@ Day 0 默认取第一份计划确认日；Day 2—6 出现至少一个学习事�
 
 用户提供的首轮失败日志显示 Docker Bake 拒绝读取构建上下文外的 Runner Token 文件，并明确要求 `--allow=fs.read=/home/runner/work/_temp/sentry-auth-token`，根因是文件系统授权而不是 Sentry 上传失败。第二次 CI [49491490828](https://github.com/Gerden31145/KnowledgeOps-Agent/actions/runs/49491490828) 证明 `--allow` 不是当前 Compose build 的参数，Quality／浏览器回归仍通过。`COMPOSE_BAKE=false` 虽被本机识别，但已提示未来弃用且 daemon 不可用，未采用该绕路。
 
-最终改为 CI 在工作区 `.secrets/sentry-auth-token` 写 0600 文件：`.gitignore` 与 `.dockerignore` 均排除该目录，文件只作为 Docker secret 使用并在结束后删除，路径位于 Compose 工作区内，不开放其他文件权限。部署脚本回归 19/19、`node --check`、相关 Prettier、Compose 静态展开及 Git ignore 检查通过；实际 Bake 读取和镜像构建仍需下一次受信 CI 验证。
+最终改为 CI 在工作区 `.secrets/sentry-auth-token` 写 0600 文件：`.gitignore` 与 `.dockerignore` 均排除该目录，文件只作为 Docker secret 使用并在结束后删除，路径位于 Compose 工作区内，不开放其他文件权限。部署脚本回归 19/19、`node --check`、相关 Prettier、Compose 静态展开及 Git ignore 检查通过。
 
-Web source map 上传／源码映射仍未验证。Windows Docker Desktop 与 WSL 原生 Docker daemon 均不可用，未执行本机镜像构建和容器冒烟；Compose 静态检查不替代这些验收。生产发布包路径已经代码复核，但实际 CI 打包与 VPS 部署未执行。
+第三次 CI [49492758038](https://github.com/Gerden31145/KnowledgeOps-Agent/actions/runs/49492758038) 首次尝试进入 `nuxt prepare` 后发现用户尚未配置上传 Token，三项配置校验按预期失败。用户创建 Organization Token 并写入 Repository Secret 后重跑失败 job；第 2 次尝试整体成功，Quality、浏览器回归、四镜像构建／容器冒烟／GHCR 发布全部通过，提交为 `634a1ee0da5728966a2f69ff0432526979f01304`。交付 artifact `container-release-634a1ee0da5728966a2f69ff0432526979f01304-49492758038-2` 存在且未过期。这证明最终 secret 路径、实际 Bake 构建、容器冒烟和镜像交付闭环，不以本机 Docker 不可用替代或阻塞 CI 证据。
 
-V01 已完成本地真实 HTTP 关联、三端装配导读和短复述，当前为 `RECALL`。用户经纠正后说明：API 复用合法入站 requestId 或生成新值，将其写入响应 `x-request-id`、请求完成日志及 5xx Sentry tag；Sentry 是不参与业务决策的旁路；三端运行时用 DSN 上报，由 Sentry 服务端结合 CI 已上传的 source map 还原源码位置，生产运行时不持有上传 Token，避免扩大凭据泄露范围。实际学习耗时未报告，不推算。
+用户最初在 Sentry Releases 中只看到本地 `v01-local-sentry`，没有 CI 提交；随后发现 Repository variable 拼写漏字并修正。CI 49492758038 第 3 次尝试整体成功，生成独立交付 artifact `container-release-634a1ee0da5728966a2f69ff0432526979f01304-49492758038-3`。用户确认 Sentry 已显示 release `634a1ee0da5728966a2f69ff0432526979f01304` 及对应 artifact，source map 上传位置与产物验收通过。
 
-下一步完成剩余托管 Sentry 与容器验收，再进入文档收尾；未完成前不标 DONE。未执行生产发布、真实付费模型调用或真实用户数据采集，V02 保持 `NOT_STARTED`。首读入口为 `packages/observability/src/sentry-privacy.ts`、`apps/api/src/observability/unexpected-exception.filter.ts`、`apps/web/nuxt.config.ts`；发布版本流入口为 `scripts/production-release.mjs`。
+最终在 WSL linux/amd64 Docker 中运行 attempt 3 的精确 Web 镜像，隔离端口 13210，不切换生产。通过生产 chunk 中真实 API `request` 函数请求本地模拟 500，产生 `KnowledgeOpsApiError`，requestId 为 `v01-source-map-634a1ee`，真实 Sentry envelope 返回 HTTP 200。用户确认压缩堆栈正确还原到 `apps/web/app/lib/knowledge-ops-api.ts` 及对应行号，真实 source map 映射验收通过。测试容器与临时公开资源副本已清理，旧 CD01 容器及数据保留。生产发布包路径已经代码复核，但实际生产 bundle 打包与 VPS 部署未执行。
+
+V01 已完成本地真实 HTTP 关联、三端装配导读和短复述，当前为 `DONE`（待本地提交生效）。用户经纠正后说明：API 复用合法入站 requestId 或生成新值，将其写入响应 `x-request-id`、请求完成日志及 5xx Sentry tag；Sentry 是不参与业务决策的旁路；三端运行时用 DSN 上报，由 Sentry 服务端结合 CI 已上传的 source map 还原源码位置，生产运行时不持有上传 Token，避免扩大凭据泄露范围。用户实报累计学习投入约 2.5 小时，在 2.5—3.5 小时预算内，不计 AI 编码和 CI 等待。
+
+V01 本地提交成功后完成收尾；下一单元 V02 首次实现授权未给出，不自动启动。未执行生产发布、真实付费模型调用或真实用户数据采集，V02 保持 `NOT_STARTED`。首读入口为 `packages/observability/src/sentry-privacy.ts`、`apps/api/src/observability/unexpected-exception.filter.ts`、`apps/web/nuxt.config.ts`；发布版本流入口为 `scripts/production-release.mjs`。

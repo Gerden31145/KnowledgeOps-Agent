@@ -11,8 +11,8 @@
 | 确定任务预算 | M10 四个单元合计 12 至 16 小时：V01 版本与异常 2.5 至 3.5 小时、V02 行为事件与身份 4 至 5 小时、V03 模型账本 3 至 4 小时、V04 SQL 与演练 2.5 至 3.5 小时，包含实现、验证、导读、短复述与文档；M9/M8 历史预算与完成证据保留 |
 | 预算性质 | 用户项目投入估算，不是 AI 编码耗时或完成保证；按真实耗时复盘，剩余容量留作缓冲 |
 | 当前活动阶段 | M10 首轮用户验证数据监控，`WORKING`；M9 多学习计划、计划取消与课程代码块保持 `DONE`，M8/M7 历史完成状态不改写 |
-| 当前活动单元 | V01 版本与异常关联，`RECALL`；统一 release、三端 Sentry、隐私过滤、本地回归、导读与短复述已完成，Web／API／Worker 托管 Issue 均已由用户确认。source map 与容器冒烟未完成，V02 小手写已取消，V02 至 V04 仍未启动 |
-| 下一步 | 三端托管 Sentry 已通过；CI Token 改放 Git／Docker context 均排除的工作区 `.secrets/`，重跑四镜像构建后完成 source map 与容器冒烟。Quality／浏览器回归已通过，未完成前不标记 DONE、不启动 V02 |
+| 当前活动单元 | V01 版本与异常关联，`DONE`（待本地提交生效）；统一 release、三端 Sentry、隐私过滤、本地回归、导读与短复述已完成，Web／API／Worker 托管 Issue 均已由用户确认。CI 第 3 次尝试的四镜像构建、容器冒烟与 GHCR 交付已通过，Sentry release、source map artifact 及真实生产堆栈到源码映射均已验收；用户实报投入约 2.5 小时，V02 小手写已取消，V02 至 V04 仍未启动 |
+| 下一步 | V01 本地收尾提交成功后确认完成；下一单元为 V02 行为事件与匿名身份，首次实现授权未给出，不自动启动 |
 | 真相源 | [求职版 PRD](KnowledgeOps-Agent-9月求职版PRD.md)、[协作规则](../AGENTS.md)、[阶段技能](../.agents/skills/run-interview-project-stage/SKILL.md)、[学习档案](../问答.md)、[首轮监控选型](adr/0007-first-cohort-observability.md) |
 
 旧计划剩余 22 个开发日，按此前每个至少 4 小时估算已超过 88 小时，尚未包含阶段收尾。因此本次同时减少实现范围和重复学习关卡，不将旧日期整体顺延。
@@ -21,7 +21,7 @@
 
 用户确认采用 PostgreSQL 追加型行为事件与匿名身份关联、托管 Sentry 异常监控、现有 Run／Submission 稳定性与 Token 账本，以及固定 SQL／CSV 分析；原始行为事件默认保留 90 天，首轮不做看板，不引入 PostHog、ClickHouse、ELK、Prometheus／Grafana、Kafka 或新的埋点队列。完整口径、隐私边界和测试前验收见 [ADR 0007](adr/0007-first-cohort-observability.md)。
 
-用户随后确认 12—16 小时预算和 V01 首次实现授权，并明确取消 V02 小手写。V01 当前为 `RECALL`，本地实现、回归和导读已完成，托管 Sentry 真实事件／source map 与容器冒烟未验收；V02 至 V04 保持 `NOT_STARTED`。用户经导读纠正后完成短复述：requestId 由 API 复用合法入站值或生成，写入响应 `x-request-id`、完成日志及 5xx Sentry tag；Sentry 是业务旁路；三端运行时用 DSN 上报，由 Sentry 服务端使用 CI 已上传的 source map 还原位置，不在生产运行时持有上传 Token。实际学习耗时未报告，不推算。[实施设计与验证记录](evaluation/first-cohort-observability-implementation.md)记录 V01 至 V04、事件字典、四类 SQL、整阶段验收及当前证据边界。正式生产发布、真实付费模型调用和真实测试用户数据采集始终另行授权。
+用户随后确认 12—16 小时预算和 V01 首次实现授权，并明确取消 V02 小手写。V01 为 `DONE`（待本地提交生效），本地实现、回归、导读、三端托管异常、CI 容器冒烟、source map artifact 与真实生产堆栈映射均已完成；V02 至 V04 保持 `NOT_STARTED`。用户经导读纠正后完成短复述：requestId 由 API 复用合法入站值或生成，写入响应 `x-request-id`、完成日志及 5xx Sentry tag；Sentry 是业务旁路；三端运行时用 DSN 上报，由 Sentry 服务端使用 CI 已上传的 source map 还原位置，不在生产运行时持有上传 Token。用户实报累计学习投入约 2.5 小时，在 2.5—3.5 小时预算内，不计 AI 编码和 CI 等待。[实施设计与验证记录](evaluation/first-cohort-observability-implementation.md)记录 V01 至 V04、事件字典、四类 SQL、整阶段验收及当前证据边界。正式生产发布、真实付费模型调用和真实测试用户数据采集始终另行授权。
 
 ### M7 站内课程学习与个人画像（2026-11-10）
 
