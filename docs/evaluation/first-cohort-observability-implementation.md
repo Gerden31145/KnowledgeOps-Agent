@@ -1,7 +1,7 @@
 # 首轮用户验证数据监控：实施设计与验收草案
 
 - 日期：2026-12-11。
-- 状态：V01 `DONE`，用户实报投入约 2.5 小时。V02 小手写按用户决定取消；实现、自动验证、导读理解确认与短复述完成，用户实报学习投入约 2 小时，当前 `DOCUMENTING`，尚待本迁移的容器冒烟与本地收尾提交。V03/V04 未启动。
+- 状态：V01 `DONE`，用户实报投入约 2.5 小时。V02 `DONE`，小手写按用户决定取消；实现、自动验证、导读理解确认、短复述和 CI 49555985486 四镜像构建／容器冒烟完成，用户实报学习投入约 2 小时。V03/V04 未启动。
 - 上位决策：[ADR 0007](../adr/0007-first-cohort-observability.md)。
 
 ## 1. 阶段目标与边界
@@ -27,7 +27,7 @@ OUT：
 | 单元 | 一个主要目标与可观察结果 | 确认预算 | 当前状态 |
 | --- | --- | --- | --- |
 | V01 版本与异常关联 | 同一 commit 的 Web/API/Worker 异常按 release 可检索，requestId 与日志互通 | 2.5—3.5 小时，含 Sentry 最小入门 | `DONE`，实际约 2.5 小时 |
-| V02 行为事件与匿名身份 | 访客提交经 OAuth 合并到本人；核心里程碑幂等落库，多计划和跨用户不串联 | 4—5 小时 | `DOCUMENTING`，实际约 2 小时，收尾中 |
+| V02 行为事件与匿名身份 | 访客提交经 OAuth 合并到本人；核心里程碑幂等落库，多计划和跨用户不串联 | 4—5 小时 | `DONE`，实际约 2 小时 |
 | V03 全模型调用账本 | 成功、业务失败、解析失败和用量未知均有可解释的 Token／费用记录 | 3—4 小时 | `NOT_STARTED` |
 | V04 SQL 与测试日演练 | 四类查询输出逐用户明细，合成全链路通过隐私、幂等、故障和部署检查 | 2.5—3.5 小时 | `NOT_STARTED` |
 
@@ -241,10 +241,10 @@ V01 本地收尾提交已创建，未推送。用户随后明确授权 V02，当
 - 完整 `pnpm check` 通过：格式、ESLint、全 workspace／E2E 类型检查、Prisma validate、89 个测试文件共 790 项测试，其中 `tests/deploy/` 28 项通过。完整 `pnpm build` 通过；无 Sentry 上传凭据时仍按 V01 约定关闭 source map，不构成 V02 回归。
 - 独立 Chromium 23 项全部通过，包含新增的“埋点请求失败仍保存草稿并进入登录”和“课程正文真实渲染、刷新、页签切换及跨账号均只保留本人一条事件”。未调用真实付费模型。
 - WSL Docker Compose 按项目既有三文件入口，以合成 `APP_VERSION=v02-local` 执行 `config --quiet` 通过。首次省略 APP_VERSION 和第二次漏掉基础 Compose 文件的调用分别按配置契约失败，未修改文件绕过；最终以文档标准命令通过。
-- 本迁移的完整四镜像构建与容器冒烟尚未执行：现有 `scripts/ci-container-smoke.sh` 限定 GitHub Actions，V01 的旧 CI 证据不覆盖 V02 新迁移。本轮未提交或推送以触发新 CI，因此不宣称 V02 容器冒烟已验收。
+- 实现提交 `41ea5bd` 推送后，GitHub Actions [CI 49555985486](https://github.com/Gerden31145/KnowledgeOps-Agent/actions/runs/49555985486) 整体成功。Quality and build、Core reliability and browser flows、Verify and publish container images 三个 job 均为 success；容器 job 的“Build the four application images with scoped remote caches”和“Verify migration, HTTP, queue consumption and persisted data”步骤均成功，补齐 V02 新迁移的四镜像构建与容器冒烟证据。
 
-### 当前边界与下一步
+### 学习结论与最终边界
 
 V02 导读理解确认和短复述已完成，无手写关卡。用户能说明前端 `eventId`、服务端业务去重、匿名 Cookie 关联，以及前端失败不阻塞与关键服务端事件同事务回滚的区别；复述后进一步校准了匿名 Cookie 是轮换而非取消、旧关联保留且历史不回填，以及 API／Worker 都会生成业务去重键。课程浏览改成每次计数的最小修改与定向测试已给参考。用户实报累计学习投入约 2 小时，低于 4—5 小时预算，不据此扩大范围。
 
-V02 当前进入 `DOCUMENTING`，尚待本迁移的四镜像构建／容器冒烟与本地收尾提交；未获提交或推送授权，不提前宣告 `DONE`。90 天清理 SQL／运维说明、四类分析 SQL 和完整测试日演练属于 V04，Token 账本属于 V03，不在本单元提前实现。未执行生产发布、真实测试用户采集或真实付费模型调用。
+V02 为 `DONE`。90 天清理 SQL／运维说明、四类分析 SQL 和完整测试日演练属于 V04，Token 账本属于 V03；两者均未启动，需要分别完成首次范围讲解与实现授权。未执行生产发布、真实测试用户采集或真实付费模型调用。
