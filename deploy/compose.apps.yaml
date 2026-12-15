@@ -11,11 +11,20 @@ x-runtime: &runtime
 x-build: &build
   context: ..
   dockerfile: deploy/Dockerfile
+  args:
+    NUXT_PUBLIC_APP_VERSION: ${APP_VERSION:-development}
+    SENTRY_ORG: ${SENTRY_ORG:-}
+    SENTRY_PROJECT: ${SENTRY_PROJECT:-}
+  secrets:
+    - sentry_auth_token
 
 x-backend: &backend
   <<: *runtime
   env_file:
     - ${APP_ENV_FILE:?Set APP_ENV_FILE relative to deploy/}
+  environment:
+    APP_VERSION: ${APP_VERSION:?Set the release commit}
+    SENTRY_DSN: ${SENTRY_DSN:-}
   volumes:
     - type: bind
       source: ${GITHUB_APP_SECRETS_DIR:?Set the host secrets directory}
@@ -81,6 +90,11 @@ services:
       NODE_ENV: production
       NITRO_HOST: 0.0.0.0
       NITRO_PORT: '3200'
+      APP_VERSION: ${APP_VERSION:?Set the release commit}
+      NUXT_PUBLIC_APP_VERSION: ${APP_VERSION:?Set the release commit}
+      NUXT_PUBLIC_SENTRY_ENVIRONMENT: production
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      NUXT_PUBLIC_SENTRY_DSN: ${NUXT_PUBLIC_SENTRY_DSN:-}
       NUXT_PUBLIC_API_BASE_URL: ${NUXT_PUBLIC_API_BASE_URL:?Set the browser-visible API URL}
     ports:
       - '127.0.0.1:${WEB_BIND_PORT:-3200}:3200'
@@ -111,3 +125,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+
+secrets:
+  sentry_auth_token:
+    file: ${SENTRY_AUTH_TOKEN_FILE:-../tests/deploy/empty-secrets/sentry-auth-token}

@@ -12,6 +12,8 @@
   },
   "dependencies": {
     "@knowledgeops/contracts": "workspace:*",
+    "@knowledgeops/observability": "workspace:*",
+    "@sentry/nuxt": "11.27.0",
     "@tanstack/vue-query": "5.102.8",
     "highlight.js": "11.12.0",
     "nuxt": "4.5.1",

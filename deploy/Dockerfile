@@ -10,6 +10,9 @@ ENV NODE_ENV=production
 
 # The full toolchain exists only in the build stage.
 FROM runtime AS build
+ARG NUXT_PUBLIC_APP_VERSION=development
+ARG SENTRY_ORG
+ARG SENTRY_PROJECT
 ENV NODE_ENV=development PNPM_HOME=/pnpm NUXT_TELEMETRY_DISABLED=1
 ENV PATH=/pnpm:$PATH
 RUN npm install --global pnpm@10.34.5
@@ -21,7 +24,9 @@ COPY . .
 RUN node --input-type=module -e "import {readFileSync} from 'node:fs'; if (process.versions.node !== readFileSync('.node-version','utf8').trim()) throw new Error('Node version differs from .node-version')"
 # Prisma generate needs a valid URL, but does not connect to a database.
 RUN --mount=type=cache,id=knowledgeops-pnpm,target=/pnpm/store \
-    export DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build_only \
+    --mount=type=secret,id=sentry_auth_token,required=false \
+    export SENTRY_AUTH_TOKEN="$(cat /run/secrets/sentry_auth_token 2>/dev/null || true)" \
+    && export DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build_only \
     && pnpm install --offline --frozen-lockfile --store-dir /pnpm/store \
     && pnpm build \
     && pnpm --filter @knowledgeops/api deploy --legacy --prod /out/api \

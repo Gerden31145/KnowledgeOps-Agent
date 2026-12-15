@@ -9,6 +9,7 @@ export class KnowledgeOpsApiError extends Error {
     readonly status: number,
     readonly code: string,
     readonly details: unknown,
+    readonly requestId?: string,
   ) {
     super(message)
   }
@@ -34,7 +35,8 @@ export async function request<T>(
   init: RequestInit = {},
 ): Promise<T> {
   const response = await fetch(apiUrl(baseUrl, path), { ...init, credentials: 'include' })
-  const payload = await readJson(response)
+  const requestId = response.headers.get('x-request-id') ?? undefined
+  const payload = await readJson(response, requestId)
 
   if (!response.ok) {
     const parsedError = readApiError(payload)
@@ -43,6 +45,7 @@ export async function request<T>(
       response.status,
       parsedError?.code ?? 'UNEXPECTED_RESPONSE',
       payload,
+      requestId,
     )
   }
 
@@ -62,7 +65,7 @@ function readApiError(payload: unknown): { code: string; message: string } | nul
     : null
 }
 
-async function readJson(response: Response): Promise<unknown> {
+async function readJson(response: Response, requestId?: string): Promise<unknown> {
   const text = await response.text()
 
   if (!text) return null
@@ -75,6 +78,7 @@ async function readJson(response: Response): Promise<unknown> {
       response.status,
       'UNEXPECTED_RESPONSE',
       { cause: error instanceof Error ? error.message : String(error) },
+      requestId,
     )
   }
 }

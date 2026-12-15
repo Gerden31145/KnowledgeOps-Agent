@@ -200,7 +200,7 @@ describe('CD03 release selection and failure boundaries', () => {
   })
   it('rewrites only container endpoints while preserving credentials and structured model settings', () => {
     const source = environment()
-    const { runtime, stopSeconds } = prepareRuntime(source)
+    const { runtime, stopSeconds } = prepareRuntime(source, selected.commit)
     expect(runtime.DATABASE_URL).toBe(
       'postgresql://app:p%40ss@postgres:5432/knowledgeops?schema=public',
     )
@@ -208,6 +208,9 @@ describe('CD03 release selection and failure boundaries', () => {
     expect(runtime.GITHUB_APP_CLIENT_SECRET).toBe(source.GITHUB_APP_CLIENT_SECRET)
     expect(runtime.NOTE_VERIFICATION_MODEL_JSON).toBe(source.NOTE_VERIFICATION_MODEL_JSON)
     expect(runtime.GITHUB_APP_PRIVATE_KEY_PATH).toBe('/run/secrets/knowledgeops/github-app.pem')
+    expect(runtime.APP_VERSION).toBe(selected.commit)
+    expect(runtime.NUXT_PUBLIC_APP_VERSION).toBe(selected.commit)
+    expect(runtime.NUXT_PUBLIC_SENTRY_ENVIRONMENT).toBe('production')
     expect(source.DATABASE_URL).toContain('127.0.0.1:15432')
     expect(stopSeconds).toBe(210)
     expect(prepareRuntime({ ...source, NOTE_VERIFICATION_TIMEOUT_MS: '600000' }).stopSeconds).toBe(

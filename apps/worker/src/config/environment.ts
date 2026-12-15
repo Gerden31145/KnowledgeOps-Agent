@@ -34,6 +34,8 @@ const noteModelConfigurationSchema = z.preprocess((value) => {
 
 const workerEnvironmentSchema = z
   .object({
+    APP_VERSION: z.string().trim().min(1).max(64).default('development'),
+    SENTRY_DSN: optionalUrlSchema,
     BULLMQ_JOB_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(3),
     BULLMQ_JOB_BACKOFF_MS: z.coerce.number().int().min(100).max(60_000).default(1_000),
     DATABASE_URL: z

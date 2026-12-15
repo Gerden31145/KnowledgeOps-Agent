@@ -142,4 +142,25 @@ describe('KnowledgeOps API clients', () => {
     controller.abort()
     expect(fetchMock.mock.calls[0]![1].signal.aborted).toBe(true)
   })
+
+  it('keeps the response request ID on API and invalid-JSON errors', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ code: 'INTERNAL_ERROR', message: 'failed' }), {
+          status: 500,
+          headers: { 'x-request-id': 'request-123' },
+        }),
+      ),
+    )
+    const api = createPlanApi('http://127.0.0.1:4000')
+
+    const error = await api
+      .startPlanGeneration('fedfb2e2-8f0e-4830-8240-f198cecabd95', {
+        modelId: 'openai-primary',
+      })
+      .catch((reason: unknown) => reason)
+    expect(error).toBeInstanceOf(KnowledgeOpsApiError)
+    expect(error).toMatchObject({ status: 500, requestId: 'request-123' })
+  })
 })

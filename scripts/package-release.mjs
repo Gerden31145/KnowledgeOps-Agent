@@ -19,6 +19,11 @@ mkdirSync(join(bundle, 'scripts'))
 for (const name of ['compose.yaml', 'compose.apps.yaml'])
   copyFileSync(`candidate-source/deploy/${name}`, join(bundle, name))
 copyFileSync('deploy/compose.production.yaml', join(bundle, 'compose.production.yaml'))
+mkdirSync(join(bundle, 'tests/deploy/empty-secrets'), { recursive: true })
+copyFileSync(
+  'candidate-source/tests/deploy/empty-secrets/sentry-auth-token',
+  join(bundle, 'tests/deploy/empty-secrets/sentry-auth-token'),
+)
 for (const name of ['production-release.mjs', 'release-record.mjs', 'ci-images.mjs'])
   copyFileSync(`scripts/${name}`, join(bundle, 'scripts', name))
 copyFileSync(join(directory, 'release.json'), join(bundle, 'release.json'))

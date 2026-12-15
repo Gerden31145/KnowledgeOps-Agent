@@ -1,0 +1,213 @@
+# 首轮用户验证数据监控：实施设计与验收草案
+
+- 日期：2026-12-11。
+- 状态：12—16 小时预算与 V01 首次实现授权已于 2026-12-11 确认；V01 本地实现与回归已完成，当前 `RECALL`，托管 Sentry 与容器验收待完成。V02 小手写已按用户决定取消，其余单元未启动。
+- 上位决策：[ADR 0007](../adr/0007-first-cohort-observability.md)。
+
+## 1. 阶段目标与边界
+
+建议以 M10「首轮用户验证数据监控」推进，最终可观察结果是：给定一位测试参与者的内部用户 UUID，可以导出其第一份计划的逐步漏斗、相关生成失败与耗时、第 2—6 天学习活跃日及模型用量；给定一次异常，可以通过 release、requestId 或 Run ID 找到对应日志／Sentry／数据库记录。
+
+IN：
+
+1. Web、API、Worker 的统一 release 与托管 Sentry 异常采集。
+2. PostgreSQL 追加型行为事件、匿名身份关联及核心漏斗埋点。
+3. 计划、课程、答疑、练习的 Token／估算成本账本；保留既有笔记验收账本。
+4. 四类固定 SQL、CSV 导出和一条使用合成模型的完整浏览器演练。
+
+OUT：
+
+- 产品分析平台、实时看板、告警机器人、完整链路追踪和生产 RUM。
+- 招募／访谈表产品化、自动判断用户动机、用停留时长推断掌握度。
+- 历史 Token 回填、完整模型质量评估、学习内容进入分析系统。
+- 未经单独授权的生产发布、真实付费模型调用和真实测试用户数据采集。
+
+## 2. 建议单元与学习预算
+
+| 单元 | 一个主要目标与可观察结果 | 确认预算 | 当前状态 |
+| --- | --- | --- | --- |
+| V01 版本与异常关联 | 同一 commit 的 Web/API/Worker 异常按 release 可检索，requestId 与日志互通 | 2.5—3.5 小时，含 Sentry 最小入门 | `RECALL`，托管与容器验收待完成 |
+| V02 行为事件与匿名身份 | 访客提交经 OAuth 合并到本人；核心里程碑幂等落库，多计划和跨用户不串联 | 4—5 小时 | `NOT_STARTED` |
+| V03 全模型调用账本 | 成功、业务失败、解析失败和用量未知均有可解释的 Token／费用记录 | 3—4 小时 | `NOT_STARTED` |
+| V04 SQL 与测试日演练 | 四类查询输出逐用户明细，合成全链路通过隐私、幂等、故障和部署检查 | 2.5—3.5 小时 | `NOT_STARTED` |
+
+合计确认 **12—16 小时**，包含实现、验证、导读、短复述和文档，不是完成日期承诺。每个单元只保持一个主要新概念，单元完成后再进入下一个；Sentry 账号或生产配置受阻时记录 `BLOCKED`，不假装异常监控已验收。
+
+用户已于 2026-12-11 明确取消 V02 小手写。本阶段不新增核心手写；V01 的 Sentry 最小入门用于理解真实装配，不人为留下产品代码缺口。
+
+## 3. 数据模型草案
+
+### 3.1 ProductEvent
+
+公共字段：
+
+- `id`：UUID，兼作前端传输幂等的 `event_id`。
+- `eventName`：受契约白名单约束的事件名。
+- `anonymousId`：登录前匿名标识，可为空。
+- `userId`：服务端确认的内部用户 UUID，可为空；浏览器提交的值不被信任。
+- `planId`、`taskId`：可选业务关联；不使用 roadmap／lesson 命名。
+- `appVersion`：本次写入服务的发布 commit。
+- `occurredAt`：服务端业务时间或接收前端事件的服务端时间。
+- `deduplicationKey`：服务端里程碑的可选唯一业务键。
+- `attributes`：严格白名单 JSON，不保存内容正文。
+
+前端重复发送同一 `event_id` 返回既有结果，不新增行。首次课程阅读、首次计划确认等业务语义使用确定性业务键或查询取首次，不能只靠前端生成新 UUID 去重。事件只追加，不通过更新旧事件修正历史。
+
+### 3.2 AnalyticsIdentityLink
+
+保存 `anonymousId`、`userId`、`linkedAt`。一个匿名标识只能归属一个用户，一个用户可以关联多个匿名标识。
+
+成功登录后关联当前匿名标识并轮换 Cookie；退出或切换账号时也轮换，避免同一浏览器 A → B 后把 A 的访客事件归给 B。若匿名标识已关联其他用户，不得覆盖原关联。Worker 没有浏览器上下文时直接保存业务归属的 `userId`，不伪造匿名标识。
+
+匿名 Cookie 与登录 Session 分离，使用随机不透明值及 Secure、HttpOnly、SameSite=Lax 等现有安全约定。匿名事件接口限制 body 大小、事件名和属性 Schema，并做基础限流；不为了限流持久化原始 IP。
+
+### 3.3 运行与模型账本
+
+生成失败也需要版本归属，因此新接入的 Plan／Course Run、CourseQuestion、CourseExerciseSubmission 账本需保存或可靠关联 `appVersion`，不能只给成功事件加版本。Token 账本沿用结构化 JSON，记录用量、价格快照、币种、费用和完整性；不为本轮新建通用模型调用表。
+
+## 4. 最终事件字典草案
+
+### 4.1 前端事件
+
+| 事件 | 触发时机 | 业务去重 | 允许属性 |
+| --- | --- | --- | --- |
+| `goal_form_viewed` | 匿名用户实际看到可填写的目标表单 | 每个 anonymousId 首次 | `device`、白名单入口路由、清理后的 referrer origin、是否恢复草稿 |
+| `goal_submitted` | 用户提交目标且草稿成功保存；表示提交意图，不代表服务端目标已创建 | 每次提交保留，漏斗取首次 | `device`、目标／当前基础字数、每周投入等数值元数据 |
+| `course_content_viewed` | READY 课程正文在内容页签实际渲染完成 | 每个 userId + taskId 首次 | `device`；不保存正文、滚动深度或停留画像 |
+
+`goal_submitted` 到 `learning_goal_created` 之间保留登录和再次提交的真实间隔。若实现时发现必须改变访客表单校验时机才能记录，应先单独说明产品行为变化，不为埋点静默改业务。
+
+### 4.2 服务端事件
+
+| 事件 | 权威触发点 | 关联与去重 |
+| --- | --- | --- |
+| `login_started` | GitHub 登录入口通过配置与限流检查、准备跳转时 | anonymousId + 随机 OAuth attempt 分析 ID；不保存 state |
+| `login_succeeded` | User + Session 事务成功后 | userId、anonymousId、OAuth attempt 分析 ID；一次 attempt 一次 |
+| `login_failed` | 已识别的登录失败终态 | anonymousId、可用的 attempt 分析 ID、固定 reason；不保存上游正文 |
+| `learning_goal_created` | LearningGoal 持久化成功后 | userId + goalId；重放不新增 |
+| `plan_ready` | 完整 Plan 图与 Run SUCCEEDED 原子落库成功后 | userId + planId；`plan-ready:{planId}` |
+| `plan_confirmed` | DRAFT → ACTIVE 及初始任务解锁事务成功后 | userId + planId；`plan-confirmed:{planId}` |
+| `course_ready` | 首个完整 CourseVersion 与生成 Run SUCCEEDED 原子落库后 | userId + planId + taskId；`course-ready:{taskId}` |
+| `course_started` | Task 真正发生 READY → IN_PROGRESS；幂等读取不重复记 | userId + planId + taskId；`course-started:{taskId}` |
+| `exercise_submitted` | 新 Submission + Outbox 原子受理后 | userId + planId + taskId + submissionId；每次合法提交一条 |
+| `course_passed` | 验收报告 passed=true 且 Task → PASSED 的事务成功后 | userId + planId + taskId + submissionId；每任务首次通过进入漏斗 |
+
+生成失败、生成重试、练习技术失败、练习业务未通过不另造行为事实，直接查询 GenerationRun／Submission。登录耗时由同一 attempt 的开始和成功事件计算；生成耗时由 Run 时间戳计算；练习提交次数由 Submission 计数。
+
+## 5. 四类 SQL 的固定口径
+
+### 5.1 `first_cohort_funnel`
+
+输入测试参与者的内部用户 UUID 集合，输出一行一个「用户 × 第一份计划」：
+
+- 各里程碑首次发生时间、当前最远步骤、最后事件时间、release。
+- 第一份计划按 Plan 创建时间确定；首课按 Stage.position、Task.position 确定。
+- 前置表单／登录事件通过匿名身份关联合并，后续事件必须属于同一计划和首课。
+- 每一步转化率 = 同时具有前一步和有序本步的人数 ÷ 前一步人数。
+- `dropoutClass` 分为 `TECHNICAL_FAILURE`、`EXPERIENCE_OR_MOTIVATION_REVIEW`、`DATA_INCOMPLETE`；自动查询只提供访谈分类依据，不自动断言心理动机。
+
+同时输出原始人数和每一步时间，5 人阶段不单独用百分比排序结论。
+
+### 5.2 `generation_run_metrics`
+
+联合 Plan／Course GenerationRun，输出：
+
+- userId、planId、taskId、runId、类型、状态、原始 errorCode、模型和 release。
+- 排队耗时 `startedAt - queuedAt`、执行耗时 `finishedAt - startedAt`、总耗时 `finishedAt - queuedAt`。
+- 固定报表保留样本数、P50、P95、最大值和每个失败 Run；原始错误码不丢失，报表再归并为超时、上游、输出、配置、中止和其他。
+- 技术失败与漏斗按同一计划／课程及相关时间关联，不按“用户当天有任意失败”关联。
+
+### 5.3 `learning_activity_days`
+
+以 User.timezone 将 `course_content_viewed`、`exercise_submitted`、`course_passed` 转为本地学习日，输出 userId、本地日期、事件数、首次／末次学习时间和相关 planId／taskId。
+
+Day 0 默认取第一份计划确认日；Day 2—6 出现至少一个学习事件作为首轮回访信号。SQL 保留原始时间，召回分类与外部招募表合并：
+
+- 第 1 天统一消息作为全组共同背景记录，不自动把所有后续行为说成纯自然增长。
+- 第 7 天访谈或其他个别召回之后才首次返回，标记为召回后回访，不计入 Day 2—6 自然回访。
+- 不用 page_view、登录或课程 READY 本身证明主动学习。
+
+### 5.4 `model_usage_daily`
+
+按本地日期、release、操作类型、模型和币种汇总：
+
+- 调用／Run 数、成功／失败数、已知 input／output／total Token、已知估算费用。
+- `usageComplete=false` 或未知用量的记录数单独展示。
+- 不同币种不合并求和；已知费用不能包装成完整账单。
+- 笔记验收既有账本纳入报表时保留其 Run 边界，旧记录缺少 release／用量时标为未知，不回填伪造。
+
+原始行为事件 90 天保留通过清理 SQL／运维说明执行，首轮不新增调度平台。匿名身份关联在本轮分析结束后清理。
+
+## 6. V01 首批实现说明
+
+### IN
+
+- 从发布记录向 Web、API、Worker 注入同一 commit，并加入结构化日志和 Sentry release。
+- Web／API／Worker 最小异常接入；Web source map 上传但不公开部署。
+- Sentry context 仅包含内部用户 UUID、requestId、release 和必要运行 ID，发送前执行白名单／脱敏。
+- Sentry 网络不可用时不阻塞页面、API 或 Worker；本地无 DSN 可显式禁用并记录状态。生产测试日仍把“实际收到测试异常”作为放行条件。
+- 相应单元测试、部署脚本测试和容器配置检查。
+
+### OUT
+
+- 行为事件表、匿名身份、Token 账本、SQL 和看板。
+- 性能追踪、全量 HTTP breadcrumb、学习内容、真实用户异常采集。
+- 未经单独授权的正式生产发布。
+
+### 主链路
+
+`release.json commit → 发布环境 → Web/API/Worker release + Sentry 初始化 → 异常白名单化 → Sentry`；API 同时把 requestId 写入响应、JSON 日志和异常 context。Worker 的已分类业务失败继续查询 Run，只有未预期异常进入 Sentry。
+
+### 可演示验收
+
+在测试环境分别触发一次 Web 渲染异常、API 未预期 5xx 和 Worker 未预期异常：三端显示同一 release，Web 堆栈能映射到源码，API 异常能凭 requestId 对上日志；模拟 Sentry 不可达时业务请求和 Worker 消费仍正常。业务未通过和已分类模型超时不得被报成未预期系统异常。
+
+### 关键失败路径
+
+- DSN 缺失或错误：本地显式禁用；测试日不予放行，但不把 Sentry 网络故障变成产品单点故障。
+- source map 上传失败：构建／发布检查明确报告，不能把不可读堆栈当成已完成验收。
+- context 含答案或 URL query：发送前拒绝／移除，并用测试固定验证。
+- 多服务 release 不一致：发布检查失败，先修发布链路再采集测试数据。
+
+首读入口建议为 `scripts/production-release.mjs`、`apps/web/nuxt.config.ts`、`apps/api/src/main.ts`；Worker 与结构化日志按职责补充。Sentry 最小入门先完成初始化、测试异常、release 和禁用观察，再映射到产品装配，入门时间计入 V01。
+
+## 7. 整阶段验证与放行
+
+- 单元：事件属性白名单、匿名身份归属／轮换、并发去重、前端发送失败不阻塞、模型用量与费用完整性。
+- PostgreSQL／Redis 集成：业务事务回滚时里程碑事件也回滚；重复确认／提交不重复计数；A → B 不共享匿名历史；多计划不串首课。
+- 浏览器：使用合成模型完成访客目标、登录、计划、首课、业务未通过、重答通过、刷新和第二份计划；检查真实事件行和 SQL，而不只检查页面。
+- 隐私：检查数据库事件、JSON 日志和 Sentry 测试样本，不包含目标原文、答案、提问、正文、凭据或完整 query。
+- 部署：Prisma、模型契约和 Compose／发布配置变化必须运行 `tests/deploy/`、相关构建和容器冒烟；本机 Docker 不可用时如实记录，并在可用 CI 环境完成，不用普通单测替代。
+- 回归：按改动范围运行 `pnpm check`、相关集成和完整 Chromium；真实付费模型只用于另行授权的少量最终核对，不用付费调用替代合成故障覆盖。
+
+真实用户放行前，四类 SQL 必须能从同一测试账号导出一致结果，且 Sentry 三端测试异常、requestId 日志关联和隐私样本检查全部通过。生产发布、真实模型调用及正式测试日均需分别确认，不随 V01 或整阶段方案批准自动执行。
+
+## 8. V01 实施与验证记录（2026-12-12）
+
+### 已实现
+
+- `@sentry/node` 与 `@sentry/nuxt` 统一为 11.27.0。`packages/observability/src/sentry-privacy.ts` 以完整 dataCollection 类型关闭请求体、Cookie、URL query、AI 输入输出、数据库／队列数据、日志、指标、追踪和本地变量，发送前再移除异常原文、面包屑、request、上下文和非白名单 tag。
+- `apps/api/src/instrument.ts`、`apps/worker/src/instrument.ts` 在应用模块前初始化 Node Sentry；`apps/api/src/observability/unexpected-exception.filter.ts` 只上报未预期异常和 5xx，保留 Nest 原响应。Worker 已分类模型／业务失败不额外上报。
+- `apps/web/sentry.client.config.ts`、`apps/web/sentry.server.config.ts` 仅在配置 DSN 时初始化；`apps/web/app/plugins/sentry-user.client.ts` 只同步内部用户 UUID。`apps/web/app/lib/knowledge-ops-api.ts` 把响应 `x-request-id` 保留到 API 异常。
+- `StructuredLogger` 增加 release。`scripts/ci-images.mjs`、`scripts/production-release.mjs` 和 Compose 将同一 commit 注入构建与三端运行时；生产 bundle 包含零字节 secret 占位文件，并显式使用 bundle 内路径。
+- Web 只有 SENTRY_AUTH_TOKEN／ORG／PROJECT 三者齐全时才生成、上传并删除 source map；上传 Token 使用 Runner 临时文件和 Docker secret。无凭据构建关闭客户端／服务端 map，不完整配置立即失败。
+
+### 本地可观察证据
+
+- Node 最小运行使用注入 transport，仅收到一个脱敏异常 envelope，没有进程会话、日志或指标；transport 抛错时捕获调用不抛错。隐私样本中的目标、答案、提问、GitHub 名、Cookie、query、异常原文和堆栈上下文均未进入 envelope。
+- 真实 Nest HTTP 用例中，400 不产生异常事件；500 响应的 `x-request-id`、同 release 的 JSON 请求日志和 Sentry envelope 完全一致，原始异常和 query 未泄露。
+- 完整 `pnpm check` 通过：87 个测试文件、782 项测试，含格式、ESLint、全 workspace/E2E 类型检查、Prisma validate。
+- 完整 `pnpm build` 通过；无凭据 `.output` 中 `.map` 文件为 0。`tests/deploy/` 2 个文件 28 项、R16 PostgreSQL/Redis 集成 11 个文件 221 项、完整 Chromium 21 项均通过。Compose 静态合并配置通过，缺少 source map 三要素时按预期拒绝启动配置。
+- 浏览器首次运行因 PostgreSQL/Redis 停止而在启动阶段超时，使用 `pnpm infra:up` 恢复后重跑；首轮 20/21，唯一失败为表单目标偶发清空。该条单独运行及随后完整 21 条均通过，未修改产品或测试掩盖失败；目前只记录一次时序现象，不宣称已定位或修复产品竞态。
+
+### 托管与部署验收状态
+
+2026-12-15，用户在自己的 Sentry 后台配置 Web／Node DSN 和本地 `v01-local-sentry` release，AI 未读取或输出具体凭据。隔离浏览器触发 `V01WebSynthetic` 后，真实 Sentry envelope 返回 HTTP 200；用户随后在 Web Issues 中确认 Issue 可见、release 正确且原始异常正文未泄露。这是浏览器异常的真实托管证据，不扩大为 source map、Nuxt 服务端、API 或 Worker 已验收。
+
+同日，随机本地端口的合成 Nest Controller 经过正式请求日志、异常过滤器和 Node Sentry 配置触发 `V01ApiSynthetic`：HTTP 500 响应头与请求日志的 requestId 均为 `72c9183e-8ec9-4836-88e6-5720a15deab8`，release 为 `v01-local-sentry`，真实 Sentry flush 成功。该方式不给产品增加调试接口。用户随后在 Node Issues 中确认 Issue、release、`service=api`、相同 requestId 和脱敏均符合预期，API 托管关联验收通过。
+
+随后，隔离进程只加载正式 Worker 环境／Sentry 初始化入口，不启动队列消费者；自动未处理异常捕获收到 `V01WorkerSynthetic`，release 正确且真实 Sentry flush 成功。用户随后在 Node Issues 中确认 Issue、`service=worker`、release 和脱敏均符合预期，Worker 托管异常验收通过。Web source map 上传／源码映射仍未验证。Windows Docker Desktop 与 WSL 原生 Docker daemon 均不可用，未执行镜像构建和容器冒烟；Compose 静态检查不替代这些验收。生产发布包路径已经代码复核，但实际 CI 打包与 VPS 部署未执行。
+
+V01 已完成本地真实 HTTP 关联、三端装配导读和短复述，当前为 `RECALL`。用户经纠正后说明：API 复用合法入站 requestId 或生成新值，将其写入响应 `x-request-id`、请求完成日志及 5xx Sentry tag；Sentry 是不参与业务决策的旁路；三端运行时用 DSN 上报，由 Sentry 服务端结合 CI 已上传的 source map 还原源码位置，生产运行时不持有上传 Token，避免扩大凭据泄露范围。实际学习耗时未报告，不推算。
+
+下一步完成剩余托管 Sentry 与容器验收，再进入文档收尾；未完成前不标 DONE。未执行生产发布、真实付费模型调用或真实用户数据采集，V02 保持 `NOT_STARTED`。首读入口为 `packages/observability/src/sentry-privacy.ts`、`apps/api/src/observability/unexpected-exception.filter.ts`、`apps/web/nuxt.config.ts`；发布版本流入口为 `scripts/production-release.mjs`。

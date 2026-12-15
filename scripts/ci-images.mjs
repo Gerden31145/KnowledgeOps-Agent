@@ -134,10 +134,16 @@ async function run() {
 
   if (action === 'prepare') {
     copyFileSync('deploy/cd01.env.example', 'deploy/.env.cd01', constants.COPYFILE_EXCL)
+    const sentryAuthTokenFile = join(env.RUNNER_TEMP, 'sentry-auth-token')
+    writeFileSync(sentryAuthTokenFile, env.SENTRY_AUTH_TOKEN ?? '', { mode: 0o600 })
     const variables = [
       `COMPOSE_PROJECT_NAME=knowledgeops-ci-${plan.runId}-${plan.attempt}`,
       'COMPOSE_FILE=deploy/compose.yaml:deploy/compose.apps.yaml:deploy/compose.cd01.yaml:deploy/compose.ci-cache.yaml',
       ...services.map((service) => `${service.toUpperCase()}_IMAGE=${plan.images[service]}`),
+      `APP_VERSION=${plan.commit}`,
+      `SENTRY_AUTH_TOKEN_FILE=${sentryAuthTokenFile}`,
+      `SENTRY_ORG=${env.SENTRY_ORG ?? ''}`,
+      `SENTRY_PROJECT=${env.SENTRY_PROJECT ?? ''}`,
       'DOCKER_DEFAULT_PLATFORM=linux/amd64',
     ]
     appendFileSync(env.GITHUB_ENV, `${variables.join('\n')}\n`)

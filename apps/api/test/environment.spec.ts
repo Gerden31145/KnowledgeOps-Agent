@@ -4,6 +4,21 @@ import { resolve } from 'node:path'
 import { readApiEnvironment } from '../src/config/environment.js'
 
 describe('API environment', () => {
+  it('defaults error monitoring off and accepts an explicit release and DSN', () => {
+    expect(readApiEnvironment({})).toMatchObject({ APP_VERSION: 'development' })
+    expect(readApiEnvironment({}).SENTRY_DSN).toBeUndefined()
+    expect(
+      readApiEnvironment({
+        APP_VERSION: 'a'.repeat(40),
+        SENTRY_DSN: 'https://public@o0.ingest.sentry.io/1',
+      }),
+    ).toMatchObject({
+      APP_VERSION: 'a'.repeat(40),
+      SENTRY_DSN: 'https://public@o0.ingest.sentry.io/1',
+    })
+    expect(() => readApiEnvironment({ SENTRY_DSN: 'not-a-url' })).toThrow('SENTRY_DSN')
+  })
+
   it('defaults new plan runs to the course-only v3 contract', () => {
     const environment = readApiEnvironment({})
     expect(environment.PLAN_GENERATION_PROMPT_VERSION).toBe('plan-generation-v3')

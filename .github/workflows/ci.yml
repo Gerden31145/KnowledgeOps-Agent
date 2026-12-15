@@ -141,6 +141,9 @@ jobs:
     env:
       QUALITY_RESULT: ${{ needs.verify.result }}
       REGRESSION_RESULT: ${{ needs.regression.result }}
+      SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+      SENTRY_ORG: ${{ vars.SENTRY_ORG }}
+      SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
     steps:
       - name: Check out the verified commit
         uses: actions/checkout@v4
@@ -209,4 +212,5 @@ jobs:
           if [[ -f deploy/.env.cd01 && "${COMPOSE_PROJECT_NAME:-}" == knowledgeops-ci-* ]]; then
             docker compose --env-file deploy/.env.cd01 down --volumes --remove-orphans
           fi
+          if [[ -n "${SENTRY_AUTH_TOKEN_FILE:-}" ]]; then rm -f "$SENTRY_AUTH_TOKEN_FILE"; fi
           docker logout ghcr.io

@@ -1,21 +1,25 @@
+import { workerEnvironment, workerSentryEnabled } from './instrument.js'
 import 'reflect-metadata'
 
 import { StructuredLogger } from '@knowledgeops/observability'
 import { NestFactory } from '@nestjs/core'
 
-import { readWorkerEnvironment } from './config/environment.js'
 import { WorkerModule } from './worker.module.js'
 
-const bootstrapLogger = new StructuredLogger({ service: 'worker' })
+const bootstrapLogger = new StructuredLogger({
+  service: 'worker',
+  release: workerEnvironment.APP_VERSION,
+})
 
 async function bootstrap() {
-  const environment = readWorkerEnvironment()
   const logger = new StructuredLogger({
     service: 'worker',
-    minimumLevel: environment.LOG_LEVEL,
+    release: workerEnvironment.APP_VERSION,
+    minimumLevel: workerEnvironment.LOG_LEVEL,
   })
   const application = await NestFactory.createApplicationContext(WorkerModule, { logger })
   application.enableShutdownHooks()
+  logger.log({ event: 'service.started', sentryEnabled: workerSentryEnabled }, 'Bootstrap')
 }
 
 void bootstrap().catch((error: unknown) => {

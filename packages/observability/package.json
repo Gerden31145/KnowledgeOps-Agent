@@ -10,6 +10,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./sentry-privacy": {
+      "types": "./dist/sentry-privacy.d.ts",
+      "import": "./dist/sentry-privacy.js"
     }
   },
   "scripts": {
@@ -18,7 +22,8 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@knowledgeops/contracts": "workspace:*"
+    "@knowledgeops/contracts": "workspace:*",
+    "@sentry/node": "11.27.0"
   },
   "devDependencies": {
     "@types/node": "24.13.3",

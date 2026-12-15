@@ -8,6 +8,7 @@ export interface StructuredLogEntry {
   timestamp: string
   level: LogLevel
   service: ServiceName
+  release?: string
   context?: string
   message: string
   data?: unknown
@@ -20,6 +21,7 @@ export interface StructuredLogEntry {
 
 export interface StructuredLoggerOptions {
   service: ServiceName
+  release?: string
   minimumLevel?: LogLevel
   now?: () => Date
   write?: (entry: StructuredLogEntry) => void
@@ -146,6 +148,7 @@ export class StructuredLogger {
       timestamp: this.now().toISOString(),
       level,
       service: this.options.service,
+      ...(this.options.release ? { release: this.options.release } : {}),
       message: this.messageText(rawMessage),
     }
 

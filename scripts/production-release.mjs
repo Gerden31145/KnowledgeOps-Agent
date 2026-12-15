@@ -40,7 +40,7 @@ export function validatePulledImage(expected, actual) {
   assert.equal(actual.Architecture, 'amd64')
 }
 
-export function prepareRuntime(source) {
+export function prepareRuntime(source, appVersion = 'development') {
   const database = new URL(source.DATABASE_URL)
   assert.equal(database.protocol, 'postgresql:')
   assert.ok(
@@ -88,6 +88,9 @@ export function prepareRuntime(source) {
   const runtime = {
     ...source,
     NODE_ENV: 'production',
+    APP_VERSION: appVersion,
+    NUXT_PUBLIC_APP_VERSION: appVersion,
+    NUXT_PUBLIC_SENTRY_ENVIRONMENT: 'production',
     DATABASE_URL: database.href,
     REDIS_URL: 'redis://redis:6379',
     GITHUB_APP_PRIVATE_KEY_PATH: '/run/secrets/knowledgeops/github-app.pem',
@@ -303,7 +306,7 @@ async function release() {
               rollbackRecord.attempt,
               'secrets/github-app.pem',
             )
-          const prepared = prepareRuntime(source)
+          const prepared = prepareRuntime(source, record.commit)
           targetStopSeconds = prepared.stopSeconds
           stopSeconds = Math.max(targetStopSeconds, current?.stopSeconds ?? 0)
           copyFileSync(sourceFile, join(attempt, 'source.env'))
@@ -332,6 +335,9 @@ async function release() {
             PATH: hostEnv.PATH,
             COMPOSE_PROJECT_NAME: 'knowledgeops',
             APP_ENV_FILE: envFile,
+            APP_VERSION: record.commit,
+            NUXT_PUBLIC_APP_VERSION: record.commit,
+            SENTRY_AUTH_TOKEN_FILE: join(kit, 'tests/deploy/empty-secrets/sentry-auth-token'),
             GITHUB_APP_SECRETS_DIR: secrets,
             CONTAINER_DATABASE_URL: prepared.runtime.DATABASE_URL,
             NUXT_PUBLIC_API_BASE_URL: prepared.runtime.NUXT_PUBLIC_API_BASE_URL,

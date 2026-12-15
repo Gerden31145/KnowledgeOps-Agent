@@ -113,7 +113,9 @@ diff -u /etc/nginx/sites-available/game.gerden-shop.cn /root/knowledgeops-nginx.
 
 发布包含两个明确版本：应用源码/镜像由所选成功 CI 固定；执行发布的工具版本为本次 release workflow 的 Git SHA，两者都记录。VPS 不 git pull 线上目录，不重建镜像；旧 PM2 源码/构建保留用于首次迁移恢复。
 
-VPS 的 `/var/lib/knowledgeops-delivery` 保存 bundle、每次 attempts、成功 history 和 current.json；部署锁位于该目录。每次先从原 `/opt/knowledgeops-agent/.env` 读取配置，保留受限副本，再生成 raw env 文件，避免 JSON 或 `$` 被再次插值。仅替换容器内部数据库/Redis 地址和私钥挂载路径；主配置仍由用户维护原 .env。私钥复制到该次受限目录，以容器 node 用户可读的权限只读挂载。
+VPS 的 `/var/lib/knowledgeops-delivery` 保存 bundle、每次 attempts、成功 history 和 current.json；部署锁位于该目录。每次先从原 `/opt/knowledgeops-agent/.env` 读取配置，保留受限副本，再生成 raw env 文件，避免 JSON 或 `$` 被再次插值。仅替换容器内部数据库/Redis 地址和私钥挂载路径，并用所选 release.json 的 commit 覆盖 `APP_VERSION` 与 `NUXT_PUBLIC_APP_VERSION`；主配置仍由用户维护原 .env。私钥复制到该次受限目录，以容器 node 用户可读的权限只读挂载。
+
+V01 的 Sentry DSN 按服务部署：`SENTRY_DSN` 用于 API、Worker 和 Web/Nitro 服务端，`NUXT_PUBLIC_SENTRY_DSN` 用于浏览器。DSN 可公开给浏览器，但其他异常上下文仍按白名单处理；`SENTRY_AUTH_TOKEN` 只存在于 CI 的 source map 构建阶段，不复制到 VPS 或运行时 env。没有 DSN 时应用保持可用并记录未启用，真实测试用户放行前仍须完成三端托管 Sentry 测试事件与 release 核对。
 
 check、deploy、rollback 均记录 operation 和每一步的状态；Actions 只取回脱敏 result.json，详细异常/命令日志保存在该次 VPS private.log，不自动上传凭据或数据库备份。第一次发布停写后另保存 legacy-runtime.tar.gz；数据库备份位于 `/var/backups/knowledgeops/deploy-…/database.dump`，校验归档目录和校验和。这不是本轮实际恢复演练，也不是异地备份。
 

@@ -7,6 +7,7 @@ describe('StructuredLogger', () => {
     const entries: StructuredLogEntry[] = []
     const logger = new StructuredLogger({
       service: 'api',
+      release: 'a'.repeat(40),
       now: () => new Date('2026-08-03T03:00:00.000Z'),
       write: (entry) => entries.push(entry),
     })
@@ -27,6 +28,7 @@ describe('StructuredLogger', () => {
         timestamp: '2026-08-03T03:00:00.000Z',
         level: 'info',
         service: 'api',
+        release: 'a'.repeat(40),
         context: 'Http',
         message: 'http.request.completed',
         data: {

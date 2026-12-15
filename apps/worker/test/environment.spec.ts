@@ -4,6 +4,21 @@ import { resolve } from 'node:path'
 import { readWorkerEnvironment } from '../src/config/environment.js'
 
 describe('Worker environment', () => {
+  it('defaults error monitoring off and accepts an explicit release and DSN', () => {
+    expect(readWorkerEnvironment({})).toMatchObject({ APP_VERSION: 'development' })
+    expect(readWorkerEnvironment({}).SENTRY_DSN).toBeUndefined()
+    expect(
+      readWorkerEnvironment({
+        APP_VERSION: 'a'.repeat(40),
+        SENTRY_DSN: 'https://public@o0.ingest.sentry.io/1',
+      }),
+    ).toMatchObject({
+      APP_VERSION: 'a'.repeat(40),
+      SENTRY_DSN: 'https://public@o0.ingest.sentry.io/1',
+    })
+    expect(() => readWorkerEnvironment({ SENTRY_DSN: 'not-a-url' })).toThrow('SENTRY_DSN')
+  })
+
   it('requires explicit model prices and credentials before enabling note consumption', () => {
     expect(readWorkerEnvironment({}).NOTE_VERIFICATION_MODEL_JSON).toBeUndefined()
     const model = {

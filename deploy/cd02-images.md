@@ -21,6 +21,8 @@
 
 镜像上传最多同时执行两个；某个上传失败后不再领取新的上传任务，并等待已开始任务结束。只有四个上传及摘要核对全部成功才生成完整 release record；中途失败仍可能留下部分镜像，不能作为可发布版本。
 
+2026-12-11 V01 增补：镜像 job 将当前 `GITHUB_SHA` 同时作为 `APP_VERSION` 传给构建，Web source map 与三端运行时共用该 release。需要可读 Web 堆栈时，在 Actions Secrets 配置 `SENTRY_AUTH_TOKEN`，在 Actions Variables 配置 `SENTRY_ORG`、`SENTRY_PROJECT`；三者必须同时存在才会生成并上传 map，上传后从构建产物删除。Token 仅通过 Runner 临时文件挂载为 Docker secret，不进入镜像、GITHUB_ENV 或日志；普通无凭据构建关闭客户端和服务端 map，仍能正常交付。Sentry 上传失败默认终止构建，不能把未上传 map 的版本记为 V01 已验收。
+
 ## 2. 三种版本标识
 
 | 标识 | 表示什么 | 用在哪里 |
