@@ -165,7 +165,7 @@ jobs:
         run: node scripts/ci-images.mjs prepare
 
       - name: Build the four application images with scoped remote caches
-        run: docker compose --env-file deploy/.env.cd01 --profile tools build api worker web migrate
+        run: docker compose --env-file deploy/.env.cd01 --profile tools build --allow="fs.read=${SENTRY_AUTH_TOKEN_FILE}" api worker web migrate
 
       - name: Record the images that will be verified
         run: node scripts/ci-images.mjs snapshot

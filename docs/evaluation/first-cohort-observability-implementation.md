@@ -206,7 +206,13 @@ Day 0 默认取第一份计划确认日；Day 2—6 出现至少一个学习事�
 
 同日，随机本地端口的合成 Nest Controller 经过正式请求日志、异常过滤器和 Node Sentry 配置触发 `V01ApiSynthetic`：HTTP 500 响应头与请求日志的 requestId 均为 `72c9183e-8ec9-4836-88e6-5720a15deab8`，release 为 `v01-local-sentry`，真实 Sentry flush 成功。该方式不给产品增加调试接口。用户随后在 Node Issues 中确认 Issue、release、`service=api`、相同 requestId 和脱敏均符合预期，API 托管关联验收通过。
 
-随后，隔离进程只加载正式 Worker 环境／Sentry 初始化入口，不启动队列消费者；自动未处理异常捕获收到 `V01WorkerSynthetic`，release 正确且真实 Sentry flush 成功。用户随后在 Node Issues 中确认 Issue、`service=worker`、release 和脱敏均符合预期，Worker 托管异常验收通过。Web source map 上传／源码映射仍未验证。Windows Docker Desktop 与 WSL 原生 Docker daemon 均不可用，未执行镜像构建和容器冒烟；Compose 静态检查不替代这些验收。生产发布包路径已经代码复核，但实际 CI 打包与 VPS 部署未执行。
+随后，隔离进程只加载正式 Worker 环境／Sentry 初始化入口，不启动队列消费者；自动未处理异常捕获收到 `V01WorkerSynthetic`，release 正确且真实 Sentry flush 成功。用户随后在 Node Issues 中确认 Issue、`service=worker`、release 和脱敏均符合预期，Worker 托管异常验收通过。
+
+工程检查点 `238bb1d48dd76dd87ed55aa92f8fb172313ba717` 已推送 main，CI 运行 [49463286057](https://github.com/Gerden31145/KnowledgeOps-Agent/actions/runs/49463286057) 的 Quality and build、Core reliability and browser flows 均成功；Verify and publish container images 在四镜像构建步骤失败。该次运行没有形成完整镜像交付或容器冒烟证据。
+
+用户提供的失败日志显示 Docker Bake 拒绝读取构建上下文外的 Runner Token 文件，并明确要求 `--allow=fs.read=/home/runner/work/_temp/sentry-auth-token`，根因是文件系统授权而不是 Sentry 上传失败。修复在 Compose build 命令中只对 `${SENTRY_AUTH_TOKEN_FILE}` 精确路径授予 `fs.read`，不开放整个临时目录。部署脚本回归 19/19、相关 Prettier 和 Compose 静态展开通过；本机 Compose 版本较旧且 daemon 不可用，实际 `--allow` 与镜像构建必须由受信 CI 验证。
+
+Web source map 上传／源码映射仍未验证。Windows Docker Desktop 与 WSL 原生 Docker daemon 均不可用，未执行本机镜像构建和容器冒烟；Compose 静态检查不替代这些验收。生产发布包路径已经代码复核，但实际 CI 打包与 VPS 部署未执行。
 
 V01 已完成本地真实 HTTP 关联、三端装配导读和短复述，当前为 `RECALL`。用户经纠正后说明：API 复用合法入站 requestId 或生成新值，将其写入响应 `x-request-id`、请求完成日志及 5xx Sentry tag；Sentry 是不参与业务决策的旁路；三端运行时用 DSN 上报，由 Sentry 服务端结合 CI 已上传的 source map 还原源码位置，生产运行时不持有上传 Token，避免扩大凭据泄露范围。实际学习耗时未报告，不推算。
 
