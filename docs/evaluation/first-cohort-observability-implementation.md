@@ -295,6 +295,7 @@ V03 为 `DONE`。四类固定 SQL／CSV 与完整测试日演练属于 V04，尚
 - 用户启动 Docker daemon 后，隔离项目 `knowledgeops-v04-report` 的报表镜像构建成功。首次外部 `docker/dockerfile:1` 前端解析超时后，改用当前 BuildKit 内置前端，既有 cache／secret 挂载和完整镜像构建均通过；最终镜像以 `node` 用户运行，无 pnpm，包含编译脚本和 SQL。
 - 隔离 PostgreSQL 成功应用全部 25 个迁移。默认只读角色通过 `report --check`，实际导出首计划漏斗 CSV：1 行指定合成用户明细、12 行步骤汇总，保留空里程碑，不含 GitHub 用户名。换成应用读写角色后 `--check` 按预期拒绝；一次性容器自动删除。随后已清理该隔离项目的容器、网络、临时数据卷和演练文件。
 - 实现提交 `8503a74d2daf6208a34a370d707eea1bd4210c14` 推送后，GitHub Actions [CI 49753240223](https://github.com/Gerden31145/KnowledgeOps-Agent/actions/runs/49753240223) attempt 1 为 completed／success，Quality and build、Core reliability and browser flows、Verify and publish container images 三个 job 全部成功，补齐五镜像构建、迁移、HTTP、队列消费、持久化数据与报表 CSV 的远端容器冒烟证据。交付 artifact `container-release-8503a74d2daf6208a34a370d707eea1bd4210c14-49753240223-1` 存在且未过期，大小 1552 字节，artifact digest 为 `sha256:d3ec8a04cf3c05a16e926efce2d419e69c5e194b37350619faaa24cd7cb02d13`。公开 API 的 artifact 下载和 job 日志分别返回 404／403，因此未独立读取 release JSON 内容，不把 artifact 元数据冒充为人工核对五镜像字段的证据。
+- 2026-12-16 用户明确授权生产只读角色准备和当前版本发布。VPS 现场生成独立密码并创建 `knowledgeops_report`，只允许登录和 `SELECT`，无建库／建角色权限且 `default_transaction_read_only=on`；密码未输出到聊天或 CI。发布 [check 49756960388](https://github.com/Gerden31145/KnowledgeOps-Agent/actions/runs/49756960388) 与 [deploy 49758212543](https://github.com/Gerden31145/KnowledgeOps-Agent/actions/runs/49758212543) 均成功，deploymentId=`deploy-49758212543-1`，status=`SUCCEEDED`、stage=`complete`，当前 `current.json` 固定五个镜像摘要。备份、迁移、应用启动和激活由发布脚本完成，维护标记已解除。API／Web／Worker 与 PostgreSQL／Redis 正常，本机及 VPS 域名 API readiness 通过，公网主页 302、未登录会话 401；公网 `/health/ready` 403 符合仅本机可访问的既有 Nginx 规则。生产一次性报表容器再次返回 `first-cohort-report-database-ready`，未导出真实用户 CSV、未执行清理。
 
 ## 12. 独立课程表单时序调查与修正（2026-12-16）
 
@@ -308,4 +309,4 @@ V03 为 `DONE`。四类固定 SQL／CSV 与完整测试日演练属于 V04，尚
 
 V04 无新增手写。用户已确认理解生产执行链路并完成短复述：能正确说明生产服务器上的脚本触发一次性容器、CSV 受控保存后通过 SSH/SCP 下载。复述中先把模型账本说成独立 JSON 并上传 Sentry，已校准为 PostgreSQL 各 Run／Submission 的 JSON 字段，V04 不上传 Sentry；清理权限和最小验证最初不清楚，随后补充了只读角色、独立 `CLEANUP_DATABASE_URL`、默认回滚、显式执行确认、`--analysis-ended` 以及 `pnpm test:integration:v04`／CSV 契约命令。用户确认已理解，实报 V04 累计约 2 小时，低于 2.5—3.5 小时预算，不据此扩大范围。
 
-V04 为 `DONE`。实现、完整质量检查、生产构建、本机隔离容器演练、完整 Chromium、远端 CI、导读与短复述均已完成，实现提交已推送。真实用户采集、生产发布、真实付费模型调用、生产导出和清理均未执行，后续分别授权。
+V04 为 `DONE`。实现、完整质量检查、生产构建、本机隔离容器演练、完整 Chromium、远端 CI、导读与短复述均已完成，实现提交和生产发布均已完成。真实测试用户数据采集、真实付费模型调用、生产 CSV 导出和清理未由本次发布执行，后续分别授权。

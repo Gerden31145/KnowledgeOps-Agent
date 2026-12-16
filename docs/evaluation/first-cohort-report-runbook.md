@@ -90,7 +90,7 @@ CURRENT_KIT="$($NODE --input-type=module -e "import {readFileSync} from 'node:fs
   --acknowledge-delete=product-events
 ```
 
-先省略 `--execute --acknowledge-delete=product-events` 做预演。真实角色创建、生产发布、生产导出和清理都尚未由本轮本地验证替代，执行时分别记录结果。
+先省略 `--execute --acknowledge-delete=product-events` 做预演。2026-12-16 已创建生产只读角色、发布 `8503a74d2daf6208a34a370d707eea1bd4210c14` 并通过生产 `report --check`；真实用户 CSV 导出和清理仍未执行，必须分别授权并记录结果。
 
 ## 90 天清理与分析结束后的身份关联
 
