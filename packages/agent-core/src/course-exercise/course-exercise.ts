@@ -90,13 +90,13 @@ export function gradeCourseMultipleChoice(exerciseSet: unknown, answers: unknown
 export function buildCourseExerciseReport(
   exerciseSet: unknown,
   answers: CourseExerciseAnswers,
-  followUp: CourseFollowUpEvaluation,
+  followUp: CourseFollowUpEvaluation | null,
 ): CourseExerciseReport {
   const graded = gradeCourseMultipleChoice(exerciseSet, answers.multipleChoiceAnswers)
   return courseExerciseReportSchema.parse({
     ...graded,
     followUp,
-    passed: graded.correctCount >= 3 && followUp.outcome === 'PASSED',
+    passed: graded.correctCount >= 3,
   })
 }
 

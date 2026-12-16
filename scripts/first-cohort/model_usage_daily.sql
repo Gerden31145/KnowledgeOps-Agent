@@ -34,9 +34,15 @@ WITH execution_rows AS (
   SELECT x.user_id, COALESCE(x.completed_at, x.created_at), COALESCE(x.app_version, 'UNKNOWN'),
     'COURSE_EXERCISE', x.model_name,
     COALESCE(x.model_accounting->'pricing'->>'currency', x.pricing_snapshot->>'currency', 'UNKNOWN'),
-    x.model_accounting, x.status::text
+    x.model_accounting,
+    CASE WHEN x.status = 'SUCCEEDED' AND x.report->'followUp' = 'null'::jsonb
+      THEN 'FAILED' ELSE x.status::text END
   FROM course_exercise_submissions x
   WHERE x.user_id = ANY ($1::uuid[])
+    -- 仅统计启动过点评的提交，兼容没有用量账本的历史报告。
+    AND (x.model_accounting IS NOT NULL OR (
+      x.status IN ('SUCCEEDED', 'FAILED') AND x.report->'followUp' IS DISTINCT FROM 'null'::jsonb
+    ))
   UNION ALL
   SELECT g.user_id, COALESCE(r.finished_at, r.queued_at), 'UNKNOWN',
     CASE r.kind WHEN 'NOTE_VERIFICATION' THEN 'NOTE_VERIFICATION' ELSE 'ANSWER_VERIFICATION' END,

@@ -19,7 +19,7 @@ const correctAnswers = exercises.multipleChoice.map((question) => ({
 }))
 const passed = { outcome: 'PASSED' as const, rationale: '理解准确。', suggestions: [] }
 
-describe('course exercise mixed acceptance', () => {
+describe('course exercise acceptance and optional feedback', () => {
   it.each([4, 3])('passes with %i correct answers and a passed follow-up', (count) => {
     const answers = correctAnswers.map((answer, index) =>
       index < count
@@ -43,7 +43,7 @@ describe('course exercise mixed acceptance', () => {
     ).toMatchObject({ correctCount: count, passed: true })
   })
 
-  it('requires both at least three correct answers and a passed follow-up', () => {
+  it('does not let a passed follow-up compensate for fewer than three correct choices', () => {
     const answers = correctAnswers.map((answer, index) =>
       index < 2
         ? answer
@@ -64,20 +64,30 @@ describe('course exercise mixed acceptance', () => {
         passed,
       ).passed,
     ).toBe(false)
+  })
+
+  it.each(['FAILED', 'INSUFFICIENT_EVIDENCE'] as const)(
+    'keeps %s feedback without blocking a passing grade',
+    (outcome) => {
+      const feedback = { outcome, rationale: '解释不够完整。', suggestions: ['补充调度顺序。'] }
+      expect(
+        buildCourseExerciseReport(
+          exercises,
+          { multipleChoiceAnswers: correctAnswers, followUpAnswer: '开放题回答' },
+          feedback,
+        ),
+      ).toMatchObject({ passed: true, followUp: feedback })
+    },
+  )
+
+  it('can pass without requesting any feedback', () => {
     expect(
       buildCourseExerciseReport(
         exercises,
-        {
-          multipleChoiceAnswers: correctAnswers,
-          followUpAnswer: '开放题回答',
-        },
-        {
-          outcome: 'INSUFFICIENT_EVIDENCE',
-          rationale: '解释不够完整。',
-          suggestions: ['补充调度顺序。'],
-        },
-      ).passed,
-    ).toBe(false)
+        { multipleChoiceAnswers: correctAnswers, followUpAnswer: '' },
+        null,
+      ),
+    ).toMatchObject({ passed: true, followUp: null })
   })
 
   it('rejects unknown questions and options instead of silently grading them wrong', () => {

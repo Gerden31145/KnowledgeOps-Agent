@@ -37,6 +37,7 @@ export function buildCourseKnowledgeEvidence(
       misconceptionTags: result.correct ? [] : ['选择题概念辨析'],
     }
   })
+  if (!parsedReport.followUp) return multipleChoice
   const followUpScore =
     parsedReport.followUp.outcome === 'PASSED'
       ? 100

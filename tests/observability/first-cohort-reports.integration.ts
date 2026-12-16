@@ -344,24 +344,35 @@ beforeAll(async () => {
       completedAt: at('2026-12-01T00:20:00Z'),
     },
   })
-  await database.courseExerciseSubmission.create({
-    data: {
-      exerciseSetId: version.exerciseSet!.id,
-      userId: userA,
-      requestId: randomUUID(),
-      fingerprint: 'b'.repeat(64),
-      expectedTaskVersion: 0,
-      multipleChoiceAnswers: [],
-      followUpAnswer: 'synthetic private answer',
-      status: 'SUCCEEDED',
-      report: { passed: false },
-      modelCatalogId: 'v04-fixture',
-      modelProvider: 'fixture',
-      modelName: 'fixture-exercise',
-      modelAccounting: usage(5, 6, 12),
-      appVersion: 'v04-worker',
-      completedAt: at('2026-12-01T00:21:00Z'),
-    },
+  const exercise = {
+    exerciseSetId: version.exerciseSet!.id,
+    userId: userA,
+    fingerprint: 'b'.repeat(64),
+    expectedTaskVersion: 0,
+    multipleChoiceAnswers: [],
+    status: 'SUCCEEDED' as const,
+    modelCatalogId: 'v04-fixture',
+    modelProvider: 'fixture',
+    modelName: 'fixture-exercise',
+    appVersion: 'v04-worker',
+    completedAt: at('2026-12-01T00:21:00Z'),
+  }
+  await database.courseExerciseSubmission.createMany({
+    data: [
+      {
+        ...exercise,
+        requestId: randomUUID(),
+        followUpAnswer: 'synthetic private answer',
+        report: { passed: false },
+        modelAccounting: usage(5, 6, 12),
+      },
+      {
+        ...exercise,
+        requestId: randomUUID(),
+        followUpAnswer: '',
+        report: { passed: true, followUp: null },
+      },
+    ],
   })
   for (const old of [false, true]) {
     const run = await database.agentRun.create({
@@ -530,7 +541,9 @@ describe('V04 fixed first-cohort reports', () => {
       incompleteUsageCount: '1',
       unknownUsageCount: '1',
     })
+    expect(rows.filter((row) => row.operation === 'COURSE_EXERCISE')).toHaveLength(1)
     expect(rows.find((row) => row.operation === 'COURSE_EXERCISE')).toMatchObject({
+      runCount: '1',
       successCount: '1',
       failureCount: '0',
       totalTokens: '11',

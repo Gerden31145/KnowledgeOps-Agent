@@ -19,7 +19,11 @@ export const multipleChoiceAnswerSchema = z
 export const courseExerciseAnswersSchema = z
   .object({
     multipleChoiceAnswers: z.array(multipleChoiceAnswerSchema).length(4),
-    followUpAnswer: z.string().trim().min(2).max(8_000),
+    followUpAnswer: z
+      .string()
+      .trim()
+      .pipe(z.union([z.literal(''), z.string().min(2).max(8_000)]))
+      .default(''),
   })
   .strict()
   .superRefine((answers, context) => {
@@ -59,7 +63,7 @@ export const courseExerciseReportSchema = z
   .object({
     multipleChoice: z.array(multipleChoiceResultSchema).length(4),
     correctCount: z.number().int().min(0).max(4),
-    followUp: courseFollowUpEvaluationSchema,
+    followUp: courseFollowUpEvaluationSchema.nullable(),
     passed: z.boolean(),
   })
   .strict()

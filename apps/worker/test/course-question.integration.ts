@@ -361,7 +361,7 @@ describe('M7 queued course question execution', () => {
     }
   })
 
-  it('passes a course and unlocks only dependent tasks after mixed acceptance', async () => {
+  it('passes with three correct choices, retains critical feedback and unlocks dependents', async () => {
     const { userId, taskId } = await createReadyCourse()
     try {
       const current = await database.task.findUniqueOrThrow({
@@ -388,9 +388,9 @@ describe('M7 queued course question execution', () => {
         () => new Date(),
         'development',
         CURRENT_MODELS,
-      ).submit(userId, taskId, exerciseInput())
+      ).submit(userId, taskId, exerciseInput(0, 3))
       await expect(
-        exerciseProcessor().process({ submissionId: accepted.id }),
+        exerciseProcessor('FAILED').process({ submissionId: accepted.id }),
       ).resolves.toMatchObject({ status: 'SUCCEEDED' })
       await expect(
         exerciseProcessor().process({ submissionId: accepted.id }),
@@ -405,7 +405,11 @@ describe('M7 queued course question execution', () => {
       ).toMatchObject({
         status: 'SUCCEEDED',
         appVersion: 'development',
-        report: { passed: true, correctCount: 4 },
+        report: {
+          passed: true,
+          correctCount: 3,
+          followUp: { outcome: 'FAILED', suggestions: ['补充微任务与渲染的顺序。'] },
+        },
         modelAccounting: {
           usage: { inputTokens: 40, outputTokens: 60, totalTokens: 100 },
           costMicrounits: 160,
@@ -420,6 +424,96 @@ describe('M7 queued course question execution', () => {
       expect(await database.task.findUniqueOrThrow({ where: { id: nextTaskId } })).toMatchObject({
         state: 'READY',
         version: 1,
+      })
+    } finally {
+      await cleanup(userId)
+    }
+  })
+
+  it('skips the model and saves only choice evidence when the follow-up is blank', async () => {
+    const { userId, taskId } = await createReadyCourse()
+    try {
+      const exercises = new CourseExerciseService(database)
+      const submitted = await exercises.submit(userId, taskId, {
+        ...exerciseInput(0, 3),
+        followUpAnswer: '',
+      })
+      const verify = vi.fn()
+      const worker = new CourseExerciseJobProcessor(
+        new CourseExerciseExecutionRepository(database),
+        { verify },
+        60_000,
+      )
+      await expect(worker.process({ submissionId: submitted.id })).resolves.toMatchObject({
+        status: 'SUCCEEDED',
+      })
+      expect(verify).not.toHaveBeenCalled()
+      await expect(exercises.history(userId, taskId)).resolves.toMatchObject({
+        submissions: [
+          {
+            answers: { followUpAnswer: '' },
+            report: { correctCount: 3, passed: true, followUp: null },
+          },
+        ],
+      })
+      expect(
+        await database.courseExerciseSubmission.findUniqueOrThrow({
+          where: { id: submitted.id },
+        }),
+      ).toMatchObject({ modelAccounting: null })
+      expect(await database.knowledgeMastery.findFirstOrThrow({ where: { userId } })).toMatchObject(
+        {
+          evidenceCount: 4,
+          score: 75,
+          misconceptionTags: ['选择题概念辨析'],
+        },
+      )
+      expect(await database.task.findUniqueOrThrow({ where: { id: taskId } })).toMatchObject({
+        state: 'PASSED',
+      })
+    } finally {
+      await cleanup(userId)
+    }
+  })
+
+  it.each(['invalid', 'timeout'])('keeps the course grade when feedback is %s', async (failure) => {
+    const { userId, taskId } = await createReadyCourse()
+    try {
+      const submitted = await new CourseExerciseService(database).submit(
+        userId,
+        taskId,
+        exerciseInput(0, 3),
+      )
+      const usage = { inputTokens: 12, outputTokens: 34, totalTokens: 46 }
+      const verify = vi.fn(async () => {
+        if (failure === 'timeout') return new Promise<never>(() => {})
+        return { candidate: { outcome: 'UNKNOWN' }, usage }
+      })
+      const worker = new CourseExerciseJobProcessor(
+        new CourseExerciseExecutionRepository(database),
+        { verify },
+        1_000,
+      )
+      await expect(worker.process({ submissionId: submitted.id })).resolves.toMatchObject({
+        status: 'SUCCEEDED',
+      })
+      expect(verify).toHaveBeenCalledOnce()
+      expect(
+        await database.courseExerciseSubmission.findUniqueOrThrow({
+          where: { id: submitted.id },
+        }),
+      ).toMatchObject({
+        report: { correctCount: 3, passed: true, followUp: null },
+        modelAccounting: { usage: failure === 'timeout' ? null : usage },
+      })
+      expect(await database.knowledgeMastery.findFirstOrThrow({ where: { userId } })).toMatchObject(
+        {
+          evidenceCount: 4,
+          score: 75,
+        },
+      )
+      expect(await database.task.findUniqueOrThrow({ where: { id: taskId } })).toMatchObject({
+        state: 'PASSED',
       })
     } finally {
       await cleanup(userId)

@@ -64,6 +64,10 @@ L02 工程证据（2026-11-11 初验，2026-11-14 最终回归）：新增迁移
 
 用户已明确“已观察”。短复述原述要点：CourseQuestion 记录上下文和回答，Outbox 记录投递请求并交给 Worker，Worker 调用模型并写回；202 表示任务已持久化到 Outbox；FAILED 是终态，版本号阻止迟到结果落库。主要职责与版本围栏理解正确，复述通过。AI 校准 Dispatcher 负责读取 Outbox 并发布 BullMQ、Worker 从队列领取，以及 202 仅证明 CourseQuestion + Outbox 原子受理而不证明 Redis 已投递或答案完成；校准内容不冒记为用户独立答出。实际学习耗时未报，单元 DONE 以本次本地提交成功为准。
 
+### 课程练习规则调整（2026-12-16）
+
+用户确认将站内课程的开放追问改为选做。新提交的 4 道单选必答，答对至少 3 道即可通过。已答追问保留 AI 点评和建议，首次有效报告仍按 L04 规则计入已有点评。未答不调用模型，点评服务失败时仍生成选择题报告，两种情况都不为追问记零分。模型用量报表排除跳过的点评，实际调用失败仍按失败计数。已保存的报告、画像和下方历史验收记录保持原样。
+
 ### L03 练习与混合验收（2026-11-14）
 
 按既有 M7 授权启动，无新增手写。IN：Task 详情只下发公开题干/选项；用户一次提交 4 道单选和 1 道开放追问，API 校验本人 ACTIVE Plan、IN_PROGRESS Task、最新 ExerciseSet、答案归属与 expectedTaskVersion，原子保存 CourseExerciseSubmission + Outbox 并返回 202。Worker 程序判单选，Agent 只按课程内容与固定 Rubric 评开放题；至少 3/4 且追问 PASSED 才通过。报告、重答、历史恢复、执行版本/deadline、超时清扫和依赖解锁均在范围内。OUT：画像、SSE、流式输出、生产发布和邮箱登录。
@@ -832,10 +836,10 @@ flowchart LR
     CourseAnswerModel -->|候选答案或失败| CourseQuestionWorker
     CourseQuestionWorker -->|只更新匹配 RUNNING 版本；超时清扫 FAILED；迟到结果不覆盖| DB
     DB -->|M7/L02R：最近 50 条本人问答；QUEUED/RUNNING 轮询，刷新恢复且不自动重发| Web
-    Web -->|M7/L03：4 道单选答案 + 开放回答 + expectedTaskVersion + requestId| CourseExerciseApi[练习受理 API：202]
+    Web -->|M7/L03：4 道单选必答 + 选做的开放追问 + expectedTaskVersion + requestId| CourseExerciseApi[练习受理 API：202]
     CourseExerciseApi -->|校验本人 IN_PROGRESS Task 与最新练习；Submission QUEUED + Outbox 同事务| DB
-    Dispatcher -->|submissionId 去重| CourseExerciseWorker[程序判单选 + Agent 验追问]
-    CourseExerciseWorker -->|至少 3/4 且追问 PASSED；报告与 Task 状态分离| DB
+    Dispatcher -->|submissionId 去重| CourseExerciseWorker[程序判单选，Agent 仅点评已答追问]
+    CourseExerciseWorker -->|单选至少答对 3/4 即通过，跳过或点评失败均不计追问证据| DB
     CourseExerciseWorker -->|执行版本/Task 版本/deadline 围栏；通过才解锁同计划依赖| DB
     DB -->|M7/L03：活动提交轮询；报告/重答/刷新恢复| Web
 ```

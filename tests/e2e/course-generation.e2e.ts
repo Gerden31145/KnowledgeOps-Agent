@@ -187,7 +187,7 @@ test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需�
     ),
   ).toBeNull()
 
-  async function answerExercises(correctCount = 4) {
+  async function answerChoices(correctCount: number) {
     for (const [index, question] of validCourseLearningPackage.exercises.multipleChoice.entries()) {
       const correct = question.options.find((option) => option.id === question.correctOptionId)!
       const incorrect = question.options.find((option) => option.id !== question.correctOptionId)!
@@ -199,9 +199,6 @@ test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需�
         })
         .check()
     }
-    await page
-      .getByLabel(validCourseLearningPackage.exercises.followUp.prompt, { exact: true })
-      .fill('Vue 更新在当前任务中排队，微任务清空后才进入后续 setTimeout 与渲染调度。')
   }
 
   const contentTab = page.getByRole('tab', { name: '课程内容', exact: true })
@@ -211,7 +208,14 @@ test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需�
   await expect(exerciseTab).toBeFocused()
   await expect(exerciseTab).toHaveAttribute('aria-selected', 'true')
   await expect(page).toHaveURL((url) => url.searchParams.get('tab') === 'exercise')
-  await answerExercises(2)
+  const followUp = page.getByLabel(validCourseLearningPackage.exercises.followUp.prompt, {
+    exact: true,
+  })
+  await expect(followUp).toHaveAccessibleDescription('开放追问（选做）')
+  await page.getByRole('button', { name: '提交练习', exact: true }).click()
+  await expect(page.getByText('请完成全部 4 道选择题。')).toBeVisible()
+  await answerChoices(2)
+  await followUp.fill('Vue 更新在当前任务中排队，微任务清空后才进入后续 setTimeout 与渲染调度。')
   await exerciseTab.press('ArrowLeft')
   await expect(contentTab).toBeFocused()
   await expect(page.getByRole('heading', { name: '任务与调用栈', exact: true })).toBeVisible()
@@ -239,12 +243,40 @@ test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需�
   })
 
   await page.getByRole('button', { name: '重新作答', exact: true }).click()
-  await answerExercises()
-  f.questionUpstream.state.exerciseOutcome = 'PASSED'
-  await page.getByRole('button', { name: '提交练习', exact: true }).click()
+  const callsBeforeSkip = f.questionUpstream.calls.length
+  await page.setViewportSize({ width: 390, height: 844 })
+  await answerChoices(4)
+  await expect(followUp).toHaveValue('')
+  await followUp.focus()
+  await followUp.press('Tab')
+  const submitExercise = page.getByRole('button', { name: '提交练习', exact: true })
+  await expect(submitExercise).toBeFocused()
+  expect((await submitExercise.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+  await expect(page.getByText('开放追问（选做）', { exact: true })).toBeVisible()
+  await page.route(
+    '**/exercise-submissions/active',
+    async (route) => {
+      // 复现第一轮查询前已经批改完毕的情况。
+      await expect
+        .poll(
+          async () => (await f.database.task.findUniqueOrThrow({ where: { id: course.id } })).state,
+        )
+        .toBe('PASSED')
+      await route.continue()
+    },
+    { times: 1 },
+  )
+  // 刚提交时活动查询还没有缓存，首次读取短暂失败也要自动恢复。
+  await page.route('**/exercise-submissions/active', (route) => route.abort(), { times: 1 })
+  await submitExercise.click()
   await expect(page.getByText('选择题 4/4 · 课程通过', { exact: true })).toBeVisible({
     timeout: 15_000,
   })
+  await expect(page.getByText('开放追问：已跳过。')).toBeVisible()
+  expect(f.questionUpstream.calls).toHaveLength(callsBeforeSkip)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  )
   await expect
     .poll(async () => (await f.database.task.findUniqueOrThrow({ where: { id: next.id } })).state)
     .toBe('READY')
@@ -254,6 +286,7 @@ test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需�
   await expect(completed.getByRole('link', { name: '返回学习计划', exact: true })).toBeVisible()
   await page.reload()
   await expect(page.getByText('选择题 4/4 · 课程通过', { exact: true })).toBeVisible()
+  await expect(page.getByText('开放追问：已跳过。')).toBeVisible()
 
   const saved = await f.database.course.findUniqueOrThrow({
     where: { taskId: course.id },

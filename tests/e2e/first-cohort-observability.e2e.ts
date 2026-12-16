@@ -170,7 +170,7 @@ test('V04 访客到首课通过的失败恢复、第二份计划隔离和四类�
     }
 
     await page.getByRole('tab', { name: '练习与验收' }).click()
-    await answerExercises(4)
+    await answerExercises(1)
     f.questionUpstream.state.failNext = true
     await page.getByRole('button', { name: '提交练习', exact: true }).click()
     await expect
@@ -181,25 +181,31 @@ test('V04 访客到首课通过的失败恢复、第二份计划隔离和四类�
         })
         return submission?.status
       })
-      .toBe('FAILED')
-    await expect(page.getByText('AI 验收暂时未完成', { exact: false })).toBeVisible()
+      .toBe('SUCCEEDED')
+    await expect(page.getByText('选择题 1/4 · 尚需修订', { exact: true })).toBeVisible()
+    await expect(page.getByText('开放追问：暂时无法生成点评。')).toBeVisible()
 
-    f.questionUpstream.state.exerciseOutcome = 'FAILED'
+    await page.getByRole('button', { name: '重新作答', exact: true }).click()
+    f.questionUpstream.state.exerciseOutcome = 'PASSED'
     await answerExercises(2)
     await page.getByRole('button', { name: '提交练习', exact: true }).click()
     await expect(page.getByText('选择题 2/4 · 尚需修订', { exact: true })).toBeVisible({
       timeout: 20_000,
     })
+    await expect(page.getByText('开放追问：通过', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: '重新作答', exact: true }).click()
-    f.questionUpstream.state.exerciseOutcome = 'PASSED'
-    await answerExercises(4)
+    f.questionUpstream.state.exerciseOutcome = 'FAILED'
+    await answerExercises(3)
     await page.getByRole('button', { name: '提交练习', exact: true }).click()
-    await expect(page.getByText('选择题 4/4 · 课程通过', { exact: true })).toBeVisible({
+    await expect(page.getByText('选择题 3/4 · 课程通过', { exact: true })).toBeVisible({
       timeout: 20_000,
     })
+    await expect(page.getByText('开放追问：需要修正', { exact: true })).toBeVisible()
+    await expect(page.getByText('补充当前任务、微任务与渲染的顺序。')).toBeVisible()
 
     await page.reload()
-    await expect(page.getByText('选择题 4/4 · 课程通过', { exact: true })).toBeVisible()
+    await expect(page.getByText('选择题 3/4 · 课程通过', { exact: true })).toBeVisible()
+    await expect(page.getByText('回答缺少关键调度顺序。')).toBeVisible()
     const viewedEvent = page.waitForResponse(
       (response) =>
         response.url() === `${apiOrigin}/product-events` &&

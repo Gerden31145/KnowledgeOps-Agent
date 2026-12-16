@@ -2,6 +2,7 @@
 import {
   submitCourseExerciseInputSchema,
   type CourseExerciseSubmission,
+  type CourseExerciseSubmissionHistoryResponse,
   type PublicExerciseSet,
   type SubmitCourseExerciseInput,
 } from '@knowledgeops/contracts'
@@ -29,6 +30,7 @@ const followUpAnswer = ref('')
 const retrying = ref(false)
 const lastAttempt = ref<SubmitCourseExerciseInput | null>(null)
 const storageIssue = ref('')
+const validationIssue = ref('')
 const storageKey = computed(() => {
   const userId = user.value?.id
   return userId ? `knowledgeops:course-exercise-command:v1:${userId}:${props.taskId}` : null
@@ -42,33 +44,29 @@ const history = useQuery({
   refetchIntervalInBackground: false,
 })
 const latest = computed(() => history.data.value?.submissions[0] ?? null)
-const latestActive = computed(
+const active = computed(
   () => latest.value?.status === 'QUEUED' || latest.value?.status === 'RUNNING',
 )
 const activeQuery = useQuery({
   queryKey: computed(() => courseQueryKeys.courseExerciseActive(props.taskId)),
   queryFn: ({ signal }) => api.getActiveCourseExerciseSubmission(props.taskId, signal),
-  enabled: computed(() => props.visible && history.isSuccess.value && latestActive.value),
+  enabled: computed(() => props.visible && history.isSuccess.value && active.value),
   staleTime: 0,
   retry: false,
   refetchInterval: (query) => {
-    if (query.state.error && !isTransientReadError(query.state.error)) return false
+    if (query.state.error) return isTransientReadError(query.state.error) ? 1_000 : false
     return query.state.data ? 1_000 : false
   },
   refetchIntervalInBackground: false,
 })
-const active = computed(
-  () =>
-    latestActive.value ||
-    activeQuery.data.value?.status === 'QUEUED' ||
-    activeQuery.data.value?.status === 'RUNNING',
-)
+// 跳过点评时，首次查询就可能返回 null。以最新提交记录为准，旧轮询缓存不能遮住报告。
 watch(
-  () => activeQuery.data.value,
-  async (current, previous) => {
-    if (previous && !current) {
+  () => activeQuery.dataUpdatedAt.value,
+  async () => {
+    if (active.value && activeQuery.data.value === null) {
       await queryClient.invalidateQueries({
         queryKey: courseQueryKeys.courseExercises(props.taskId),
+        exact: true,
       })
     }
   },
@@ -81,7 +79,7 @@ const failureMessage = computed(() => {
     return '课程状态已变化，请刷新页面后恢复最新练习状态。'
   if (latest.value?.errorCode === 'RUN_DEADLINE_EXCEEDED')
     return '本次验收超时，答案已保留，可直接重试提交。'
-  return 'AI 验收暂时未完成，答案已保留，可直接重试提交；无需重新作答。'
+  return '练习验收暂时未完成，答案已保留，可直接重试提交。'
 })
 
 function clearAttempt() {
@@ -101,10 +99,19 @@ const submit = useMutation({
   onSuccess: async (submission) => {
     retrying.value = false
     clearAttempt()
-    queryClient.setQueryData(courseQueryKeys.courseExerciseActive(props.taskId), submission)
-    await queryClient.invalidateQueries({
-      queryKey: courseQueryKeys.courseExercises(props.taskId),
-    })
+    const queryKey = courseQueryKeys.courseExercises(props.taskId)
+    if (submission.status === 'QUEUED' || submission.status === 'RUNNING') {
+      queryClient.setQueryData<CourseExerciseSubmissionHistoryResponse>(queryKey, (previous) => ({
+        submissions: [
+          submission,
+          ...(previous?.submissions ?? []).filter((item) => item.id !== submission.id),
+        ].slice(0, 20),
+      }))
+    } else {
+      // 重放同一个请求时，服务端可能直接返回终态。
+      await queryClient.invalidateQueries({ queryKey, exact: true })
+      emit('settled')
+    }
   },
   onError: async () => {
     await queryClient.invalidateQueries({
@@ -124,11 +131,13 @@ function retry() {
   selected.value = {}
   followUpAnswer.value = ''
   retrying.value = true
-  submit.error.value = null
+  validationIssue.value = ''
+  submit.reset()
 }
 
 async function submitAnswers() {
   if (submit.isPending.value || active.value) return
+  validationIssue.value = ''
   const inputWithoutId = {
     expectedTaskVersion: props.taskVersion,
     multipleChoiceAnswers: props.exercises.multipleChoice.map((question) => ({
@@ -137,11 +146,8 @@ async function submitAnswers() {
     })),
     followUpAnswer: followUpAnswer.value.trim(),
   }
-  if (
-    inputWithoutId.multipleChoiceAnswers.some((answer) => !answer.optionId) ||
-    inputWithoutId.followUpAnswer.length < 2
-  ) {
-    submit.error.value = new Error('请完成全部选择题并填写开放追问。')
+  if (inputWithoutId.multipleChoiceAnswers.some((answer) => !answer.optionId)) {
+    validationIssue.value = '请完成全部 4 道选择题。'
     return
   }
   const previous = lastAttempt.value
@@ -161,7 +167,9 @@ async function submitAnswers() {
   }
   const parsed = submitCourseExerciseInputSchema.safeParse(input)
   if (!parsed.success) {
-    submit.error.value = new Error('练习答案不完整，请检查后重试。')
+    validationIssue.value = parsed.error.issues.some((issue) => issue.path[0] === 'followUpAnswer')
+      ? '开放追问可留空，作答时请填写 2 至 8000 个字符。'
+      : '练习答案不完整，请检查后重试。'
     return
   }
   const key = storageKey.value
@@ -177,7 +185,6 @@ async function submitAnswers() {
     return
   }
   lastAttempt.value = parsed.data
-  submit.error.value = null
   await submit.mutateAsync(parsed.data).catch(() => undefined)
 }
 
@@ -236,7 +243,9 @@ onMounted(() => {
   >
     <p class="font-mono text-caption tracking-label text-muted uppercase">COURSE PRACTICE</p>
     <h2 id="exercise-title" class="mt-2 text-section-title font-medium">练习与验收</h2>
-    <p class="mt-2 text-base text-body">至少答对 3/4 道选择题，且开放追问通过，才能完成本课程。</p>
+    <p class="mt-2 text-base text-body">
+      4 道选择题必答，至少答对 3 道即可通过。开放追问选做，AI 点评不影响验收结果。
+    </p>
 
     <p v-if="history.isPending.value" class="mt-5 text-base text-muted">正在恢复练习记录…</p>
     <div v-else-if="history.isError.value" class="mt-5 text-base text-warning">
@@ -247,7 +256,9 @@ onMounted(() => {
     <template v-else>
       <div v-if="active" class="mt-5 border-l-2 border-link pl-4" role="status">
         <p class="text-base font-medium text-ink">正在验收本次练习<AnimatedEllipsis /></p>
-        <p class="mt-1 text-base text-muted">选择题已提交，开放追问正在由 Agent 验收。</p>
+        <p v-if="latest?.answers.followUpAnswer" class="mt-1 text-base text-muted">
+          AI 正在点评你的回答。
+        </p>
       </div>
 
       <div
@@ -262,6 +273,12 @@ onMounted(() => {
         <p class="text-base font-medium text-ink">
           选择题 {{ latest.report.correctCount }}/4 ·
           {{ latest.report.passed ? '课程通过' : '尚需修订' }}
+        </p>
+        <p
+          v-if="!latest.report.passed && latest.report.correctCount >= 3"
+          class="mt-1 text-sm text-muted"
+        >
+          此次提交按旧规则验收，当时还需通过开放追问。重新作答时只看选择题成绩。
         </p>
         <div class="mt-4 space-y-4">
           <article
@@ -283,7 +300,7 @@ onMounted(() => {
             <p class="mt-1 text-sm text-muted">解析：{{ result.explanation }}</p>
           </article>
         </div>
-        <div class="mt-5 border-t border-hairline pt-4">
+        <div v-if="latest.report.followUp" class="mt-5 border-t border-hairline pt-4">
           <p class="text-base font-medium text-ink">
             开放追问：{{ outcomeLabel(latest.report.followUp.outcome) }}
           </p>
@@ -299,6 +316,11 @@ onMounted(() => {
             </li>
           </ul>
         </div>
+        <p v-else class="mt-5 border-t border-hairline pt-4 text-base text-muted">
+          {{
+            latest.answers.followUpAnswer ? '开放追问：暂时无法生成点评。' : '开放追问：已跳过。'
+          }}
+        </p>
         <button
           v-if="!readOnly && !latest.report.passed"
           class="action-button mt-5 border-ink"
@@ -333,18 +355,24 @@ onMounted(() => {
             <span>{{ option.text }}</span>
           </label>
         </fieldset>
-        <label class="mt-4 block">
+        <p id="follow-up-hint" class="mt-4 text-sm text-muted">开放追问（选做）</p>
+        <label class="mt-1 block">
           <span class="text-base font-medium text-ink">{{ exercises.followUp.prompt }}</span>
           <textarea
             v-model="followUpAnswer"
+            aria-describedby="follow-up-hint"
             class="mt-2 min-h-32 w-full resize-y border border-hairline-strong bg-transparent p-3 text-base text-ink outline-none focus:border-link"
             maxlength="8000"
             :disabled="submit.isPending.value"
           />
         </label>
         <p v-if="storageIssue" class="mt-2 text-sm text-warning" role="alert">{{ storageIssue }}</p>
-        <p v-if="submit.error.value" class="mt-2 text-sm text-warning" role="alert">
-          {{ submit.error.value.message }}
+        <p
+          v-if="validationIssue || submit.error.value"
+          class="mt-2 text-sm text-warning"
+          role="alert"
+        >
+          {{ validationIssue || submit.error.value?.message }}
         </p>
         <button
           class="action-button mt-4 w-full border-ink"

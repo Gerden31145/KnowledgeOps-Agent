@@ -5,7 +5,6 @@ import {
 import {
   courseExerciseAnswersSchema,
   courseExerciseReportSchema,
-  courseSectionSchema,
   exerciseSetBodySchema,
   type CourseExerciseReport,
   type CourseExerciseSubmissionStatus,
@@ -29,7 +28,7 @@ export interface ClaimedCourseExercise {
   exerciseSet: ExerciseSetBody
   expectedVersion: number
   pricing: ReturnType<typeof readModelPricing>
-  request: CourseFollowUpVerificationRequest
+  request: CourseFollowUpVerificationRequest | null
   submissionId: string
 }
 
@@ -131,24 +130,27 @@ export class CourseExerciseExecutionRepository {
           multipleChoiceAnswers: submission.multipleChoiceAnswers,
           followUpAnswer: submission.followUpAnswer,
         })
-        const content = z
-          .object({ sections: z.array(courseSectionSchema).min(3).max(6) })
-          .parse(version.content)
-        const request = courseFollowUpVerificationRequestSchema.parse({
-          model: {
-            catalogId: submission.modelCatalogId,
-            provider: submission.modelProvider,
-            modelName: submission.modelName,
-            reasoningEffort: version.generationRun.modelReasoningEffort,
-          },
-          course: {
-            title: task.title,
-            description: task.description,
-            sections: content.sections,
-          },
-          question: exerciseSet.followUp,
-          answer: answers.followUpAnswer,
-        })
+        // 只有点评需要课程正文和模型配置，缺少点评上下文仍可判定选择题。
+        let request: CourseFollowUpVerificationRequest | null = null
+        if (answers.followUpAnswer) {
+          const content = z.object({ sections: z.unknown() }).safeParse(version.content)
+          const parsed = courseFollowUpVerificationRequestSchema.safeParse({
+            model: {
+              catalogId: submission.modelCatalogId,
+              provider: submission.modelProvider,
+              modelName: submission.modelName,
+              reasoningEffort: version.generationRun.modelReasoningEffort,
+            },
+            course: {
+              title: task.title,
+              description: task.description,
+              sections: content.data?.sections,
+            },
+            question: exerciseSet.followUp,
+            answer: answers.followUpAnswer,
+          })
+          request = parsed.data ?? null
+        }
         claimed = {
           answers,
           deadlineAt: new Date(now.getTime() + timeoutMs),
@@ -185,7 +187,9 @@ export class CourseExerciseExecutionRepository {
           errorCode: null,
           completedAt: null,
           appVersion: this.appVersion,
-          modelAccounting: buildModelAccounting(null, claimed.pricing),
+          ...(claimed.request
+            ? { modelAccounting: buildModelAccounting(null, claimed.pricing) }
+            : {}),
         },
       })
       return { status: 'CLAIMED', submission: claimed }
@@ -197,7 +201,7 @@ export class CourseExerciseExecutionRepository {
     expectedVersion: number,
     report: CourseExerciseReport,
     completedAt: Date,
-    accounting: ModelAccounting = buildModelAccounting(null, null),
+    accounting?: ModelAccounting,
   ): Promise<CourseExerciseWriteResult> {
     const parsedReport = courseExerciseReportSchema.parse(report)
     return this.database.$transaction(async (tx) => {
@@ -240,7 +244,7 @@ export class CourseExerciseExecutionRepository {
             completedAt,
             executionVersion: { increment: 1 },
             appVersion: this.appVersion,
-            modelAccounting: accounting,
+            ...(accounting ? { modelAccounting: accounting } : {}),
           },
         })
         return { status: 'RECORDED', submissionStatus: 'FAILED' }
@@ -264,7 +268,7 @@ export class CourseExerciseExecutionRepository {
           errorCode: null,
           executionVersion: { increment: 1 },
           appVersion: this.appVersion,
-          modelAccounting: accounting,
+          ...(accounting ? { modelAccounting: accounting } : {}),
         },
       })
       await tx.task.update({
