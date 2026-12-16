@@ -20,7 +20,7 @@ function recordFixture() {
     planId: 'a9b540d8-b9b2-4e7b-bc2b-633e066ebff5',
   }
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     repository,
     commit: selected.commit,
     platform: 'linux/amd64',
@@ -137,11 +137,19 @@ describe('CD03 image identity across Docker stores', () => {
 })
 
 describe('CD03 release selection and failure boundaries', () => {
-  it('derives all four immutable image references from the complete verified record', () => {
+  it('derives all five immutable image references from the complete verified record', () => {
     const record = recordFixture()
     const result = validateRelease(record)
+    expect(result.trim().split('\n')).toHaveLength(5)
+    expect(result).toContain(`REPORT_IMAGE=${record.images.report.reference}\n`)
+  })
+  it('keeps legacy four-image records valid for an compatible rollback', () => {
+    const record = recordFixture()
+    record.schemaVersion = 1
+    delete record.images.report
+    const result = validateRelease(record)
     expect(result.trim().split('\n')).toHaveLength(4)
-    expect(result).toContain(`WORKER_IMAGE=${record.images.worker.reference}\n`)
+    expect(result).not.toContain('REPORT_IMAGE=')
   })
   it('rejects mixed commits, foreign registry references, missing images and different recovered data', () => {
     for (const mutate of [
@@ -216,6 +224,27 @@ describe('CD03 release selection and failure boundaries', () => {
     expect(prepareRuntime({ ...source, NOTE_VERIFICATION_TIMEOUT_MS: '600000' }).stopSeconds).toBe(
       630,
     )
+  })
+  it('keeps reporting credentials out of application environments and rewrites only the report endpoint', () => {
+    const source = {
+      ...environment(),
+      REPORT_DATABASE_URL: 'postgresql://report:read-only@127.0.0.1:15432/knowledgeops',
+      CLEANUP_DATABASE_URL: 'postgresql://cleanup:explicit-write@127.0.0.1:15432/knowledgeops',
+    }
+    const { runtime, reportDatabaseUrl } = prepareRuntime(source, selected.commit, true)
+    expect(reportDatabaseUrl).toBe('postgresql://report:read-only@postgres:5432/knowledgeops')
+    expect(runtime.REPORT_DATABASE_URL).toBeUndefined()
+    expect(runtime.CLEANUP_DATABASE_URL).toBeUndefined()
+    expect(() =>
+      prepareRuntime(
+        {
+          ...source,
+          REPORT_DATABASE_URL: source.DATABASE_URL,
+        },
+        selected.commit,
+        true,
+      ),
+    ).toThrow('separate')
   })
   it('rejects an unexpected database, host-loopback proxy or multiline runtime value', () => {
     for (const patch of [

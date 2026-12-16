@@ -255,6 +255,25 @@ importers:
         specifier: 7.9.1
         version: 7.9.1(@types/react@19.2.18)(magicast@0.5.4)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(typescript@5.9.3)
 
+  deploy/report:
+    dependencies:
+      pg:
+        specifier: 8.22.0
+        version: 8.22.0
+      zod:
+        specifier: 4.4.3
+        version: 4.4.3
+    devDependencies:
+      '@types/node':
+        specifier: 24.13.3
+        version: 24.13.3
+      '@types/pg':
+        specifier: 8.20.2
+        version: 8.20.2
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+
   packages/agent-core:
     dependencies:
       '@knowledgeops/contracts':

@@ -4,12 +4,17 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { assertVerifiedImages, imagePlan, services } from './ci-images.mjs'
+import { applicationServices, assertVerifiedImages, imagePlan, services } from './ci-images.mjs'
 
 export const repository = 'Gerden31145/KnowledgeOps-Agent'
 
+export function releaseServices(record) {
+  assert.ok([1, 2].includes(record.schemaVersion), 'Unsupported release record schema')
+  return record.schemaVersion === 1 ? applicationServices : services
+}
+
 export function validateRelease(record) {
-  assert.equal(record.schemaVersion, 1)
+  const selectedServices = releaseServices(record)
   assert.equal(record.repository, repository)
   assert.equal(record.platform, 'linux/amd64')
   assert.equal(record.workflow.name, 'CI')
@@ -28,9 +33,9 @@ export function validateRelease(record) {
     regression: 'success',
     containers: 'success',
   })
-  assert.deepEqual(Object.keys(record.images).sort(), [...services].sort())
+  assert.deepEqual(Object.keys(record.images).sort(), [...selectedServices].sort())
   const images = {}
-  for (const service of services) {
+  for (const service of selectedServices) {
     const image = record.images[service]
     assert.match(image.digest, /^sha256:[a-f\d]{64}$/)
     assert.equal(image.tag, plan.images[service])
@@ -39,7 +44,7 @@ export function validateRelease(record) {
   }
   assertVerifiedImages(plan, { source: plan, images }, images, record.smoke)
   return (
-    services
+    selectedServices
       .map((service) => `${service.toUpperCase()}_IMAGE=${record.images[service].reference}`)
       .join('\n') + '\n'
   )

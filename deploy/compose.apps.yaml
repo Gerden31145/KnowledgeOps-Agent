@@ -126,6 +126,30 @@ services:
       postgres:
         condition: service_healthy
 
+  report:
+    image: ${REPORT_IMAGE:-knowledgeops-report:cd01}
+    build:
+      <<: *build
+      target: report
+    profiles: [tools]
+    init: true
+    restart: 'no'
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      DATABASE_URL: ${REPORT_DATABASE_URL:?Set a read-only database URL using postgres:5432}
+    volumes:
+      - type: bind
+        source: ${REPORT_OUTPUT_DIR:?Set a restricted host CSV directory}
+        target: /output
+        bind:
+          create_host_path: false
+    depends_on:
+      postgres:
+        condition: service_healthy
+
 secrets:
   sentry_auth_token:
     file: ${SENTRY_AUTH_TOKEN_FILE:-../tests/deploy/empty-secrets/sentry-auth-token}

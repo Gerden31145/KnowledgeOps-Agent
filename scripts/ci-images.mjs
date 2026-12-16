@@ -12,7 +12,8 @@ import {
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-export const services = ['api', 'worker', 'web', 'migrate']
+export const applicationServices = ['api', 'worker', 'web', 'migrate']
+export const services = [...applicationServices, 'report']
 const digestPattern = /^sha256:[a-f\d]{64}$/
 
 export function imagePlan({ repository, commit, runId, attempt }) {
@@ -46,7 +47,10 @@ export function assertVerifiedImages(plan, snapshot, currentImages, smoke) {
   }
   assert.equal(smoke.before.runId, smoke.after.runId, 'Recreation must check the same Run')
   assert.equal(smoke.before.planId, smoke.after.planId, 'Recreation must preserve the same Plan')
-  for (const service of services) {
+  const verifiedServices = Object.keys(snapshot.images)
+  assert.ok(verifiedServices.every((service) => services.includes(service)))
+  assert.deepEqual(Object.keys(currentImages).sort(), [...verifiedServices].sort())
+  for (const service of verifiedServices) {
     assert.match(snapshot.images[service]?.Id ?? '', digestPattern)
     assert.equal(
       currentImages[service]?.Id,
@@ -146,6 +150,7 @@ async function run() {
       `SENTRY_AUTH_TOKEN_FILE=${sentryAuthTokenFile}`,
       `SENTRY_ORG=${env.SENTRY_ORG ?? ''}`,
       `SENTRY_PROJECT=${env.SENTRY_PROJECT ?? ''}`,
+      `REPORT_OUTPUT_DIR=${join(env.RUNNER_TEMP, 'first-cohort-report')}`,
       'DOCKER_DEFAULT_PLATFORM=linux/amd64',
     ]
     appendFileSync(env.GITHUB_ENV, `${variables.join('\n')}\n`)
@@ -167,7 +172,7 @@ async function run() {
     mkdirSync(releaseDirectory)
     const workflowUrl = `https://github.com/${plan.repository}/actions/runs/${plan.runId}/attempts/${plan.attempt}`
     writeJson(join(releaseDirectory, 'release.json'), {
-      schemaVersion: 1,
+      schemaVersion: 2,
       repository: plan.repository,
       commit: plan.commit,
       workflow: {

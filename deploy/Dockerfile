@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+# BuildKit's built-in Dockerfile frontend supports the cache and secret mounts used here.
 # Build from the repository root: docker build -f deploy/Dockerfile --target web .
 ARG NODE_IMAGE=node:24.18.1-bookworm-slim@sha256:235600a8101ab264e117b1768e925532262668dc9b581ef1dd7d96ced463b8e7
 FROM ${NODE_IMAGE} AS runtime
@@ -31,7 +31,8 @@ RUN --mount=type=cache,id=knowledgeops-pnpm,target=/pnpm/store \
     && pnpm build \
     && pnpm --filter @knowledgeops/api deploy --legacy --prod /out/api \
     && pnpm --filter @knowledgeops/worker deploy --legacy --prod /out/worker \
-    && pnpm --filter @knowledgeops/migrate deploy --legacy --prod /out/migrate
+    && pnpm --filter @knowledgeops/migrate deploy --legacy --prod /out/migrate \
+    && pnpm --filter @knowledgeops/report deploy --legacy --prod /out/report
 
 FROM runtime AS api
 COPY --from=build --chown=node:node /out/api/ ./
@@ -61,3 +62,12 @@ RUN DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build_only \
     node node_modules/prisma/build/index.js --version
 USER node
 CMD ["node", "node_modules/prisma/build/index.js", "migrate", "deploy"]
+
+FROM runtime AS report
+COPY --from=build --chown=node:node /out/report/ /app/
+COPY --from=build --chown=node:node /workspace/scripts/first-cohort/ /app/dist/first-cohort/
+ENV REQUIRE_READ_ONLY=true
+RUN mkdir -p /output && chown node:node /output
+WORKDIR /output
+USER node
+ENTRYPOINT ["node", "/app/dist/first-cohort-report.js"]

@@ -15,6 +15,8 @@
 
 首轮核心入口为 `.github/workflows/release.yml` 与 `scripts/production-release.mjs`；`release-record.mjs` 校验 GitHub 成功状态和产物，`package-release.mjs` 打包所选版本的配置，按职责补充。compose.apps.yaml 复用 CD01 的理解，不要求逐行阅读发布脚本的工程细节。
 
+V04 起，`schemaVersion=2` 的新记录增加第五个 `report` 镜像。生产 `.env` 必须另配默认只读的 `REPORT_DATABASE_URL`；预检创建受限 CSV 目录、校验五个固定摘要并实际执行 `report --check`，报表／清理凭据不进入应用 runtime env。历史 `schemaVersion=1` 四镜像记录仍可按原兼容规则回滚，但没有报表入口。生产导出和清理由当前版本的 `scripts/first-cohort-production.mjs` 一次性执行，详见 [报表手册](../docs/evaluation/first-cohort-report-runbook.md)。
+
 ## 首次接入与日常发布的区别
 
 首次接入必须处理 PM2/systemd：仓库中 pm2-root.knowledgeops.conf 的 ExecStart 显式启动本项目 ecosystem，不能只执行 pm2 save 就认为旧应用不会复活。根据服务器实际配置，仅调整本项目的启动责任，并保留已核对的旧应用恢复入口；其他项目的 PM2 服务不纳入切换。

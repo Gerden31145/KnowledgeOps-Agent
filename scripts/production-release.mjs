@@ -19,8 +19,7 @@ import {
 import { dirname, join, resolve } from 'node:path'
 import { parseEnv } from 'node:util'
 import { pathToFileURL } from 'node:url'
-import { services } from './ci-images.mjs'
-import { treeDigest, validateRelease } from './release-record.mjs'
+import { releaseServices, treeDigest, validateRelease } from './release-record.mjs'
 
 const legacy = '/opt/knowledgeops-agent'
 const stateRoot = '/var/lib/knowledgeops-delivery'
@@ -40,7 +39,34 @@ export function validatePulledImage(expected, actual) {
   assert.equal(actual.Architecture, 'amd64')
 }
 
-export function prepareRuntime(source, appVersion = 'development') {
+function prepareAuxiliaryDatabase(source, key) {
+  assert.ok(source[key], `Missing ${key}`)
+  const database = new URL(source[key])
+  assert.equal(database.protocol, 'postgresql:')
+  assert.ok(['127.0.0.1', 'localhost'].includes(database.hostname))
+  assert.equal(database.port, '15432')
+  assert.equal(database.pathname, new URL(source.DATABASE_URL).pathname)
+  assert.ok(database.username)
+  database.hostname = 'postgres'
+  database.port = '5432'
+  return database.href
+}
+
+export function prepareReportDatabase(source) {
+  const report = prepareAuxiliaryDatabase(source, 'REPORT_DATABASE_URL')
+  assert.notEqual(
+    new URL(report).username,
+    new URL(source.DATABASE_URL).username,
+    'The report role must be separate from the application role',
+  )
+  return report
+}
+
+export function prepareCleanupDatabase(source) {
+  return prepareAuxiliaryDatabase(source, 'CLEANUP_DATABASE_URL')
+}
+
+export function prepareRuntime(source, appVersion = 'development', includeReport = false) {
   const database = new URL(source.DATABASE_URL)
   assert.equal(database.protocol, 'postgresql:')
   assert.ok(
@@ -95,6 +121,8 @@ export function prepareRuntime(source, appVersion = 'development') {
     REDIS_URL: 'redis://redis:6379',
     GITHUB_APP_PRIVATE_KEY_PATH: '/run/secrets/knowledgeops/github-app.pem',
   }
+  delete runtime.REPORT_DATABASE_URL
+  delete runtime.CLEANUP_DATABASE_URL
   for (const [key, value] of Object.entries(runtime)) {
     assert.match(key, /^[A-Za-z_][A-Za-z\d_]*$/)
     assert.ok(!/[\r\n\0]/.test(value), `Multiline configuration needs review: ${key}`)
@@ -103,7 +131,11 @@ export function prepareRuntime(source, appVersion = 'development') {
   const noteTimeout = Number(source.NOTE_VERIFICATION_TIMEOUT_MS ?? 180000)
   assert.ok(Number.isInteger(planTimeout) && planTimeout >= 10000 && planTimeout <= 1800000)
   assert.ok(Number.isInteger(noteTimeout) && noteTimeout >= 1000 && noteTimeout <= 600000)
-  return { runtime, stopSeconds: Math.ceil(Math.max(planTimeout, noteTimeout) / 1000) + 30 }
+  return {
+    runtime,
+    stopSeconds: Math.ceil(Math.max(planTimeout, noteTimeout) / 1000) + 30,
+    reportDatabaseUrl: includeReport ? prepareReportDatabase(source) : null,
+  }
 }
 
 export function assertRollback(target, previous, compatible) {
@@ -306,7 +338,12 @@ async function release() {
               rollbackRecord.attempt,
               'secrets/github-app.pem',
             )
-          const prepared = prepareRuntime(source, record.commit)
+          const selectedServices = releaseServices(record)
+          const prepared = prepareRuntime(
+            source,
+            record.commit,
+            selectedServices.includes('report'),
+          )
           targetStopSeconds = prepared.stopSeconds
           stopSeconds = Math.max(targetStopSeconds, current?.stopSeconds ?? 0)
           copyFileSync(sourceFile, join(attempt, 'source.env'))
@@ -319,6 +356,18 @@ async function release() {
               .join('\n') + '\n',
             { mode: 0o600 },
           )
+          if (prepared.reportDatabaseUrl) {
+            writeFileSync(
+              join(attempt, 'report.env'),
+              `DATABASE_URL=${prepared.reportDatabaseUrl}\n`,
+              {
+                mode: 0o600,
+              },
+            )
+            mkdirSync('/var/lib/knowledgeops-reports', { recursive: true, mode: 0o700 })
+            chownSync('/var/lib/knowledgeops-reports', 1000, 1000)
+            chmodSync('/var/lib/knowledgeops-reports', 0o700)
+          }
           const secrets = join(attempt, 'secrets')
           mkdirSync(secrets, { mode: 0o750 })
           chownSync(secrets, 0, 1000)
@@ -344,8 +393,14 @@ async function release() {
             API_BIND_PORT: '4000',
             WEB_BIND_PORT: '3200',
             WORKER_STOP_SECONDS: String(targetStopSeconds),
+            ...(prepared.reportDatabaseUrl
+              ? {
+                  REPORT_DATABASE_URL: prepared.reportDatabaseUrl,
+                  REPORT_OUTPUT_DIR: '/var/lib/knowledgeops-reports',
+                }
+              : {}),
           }
-          for (const service of services)
+          for (const service of selectedServices)
             composeEnv[`${service.toUpperCase()}_IMAGE`] = record.images[service].reference
           composeArgs = [
             'compose',
@@ -363,7 +418,7 @@ async function release() {
             join(kit, 'compose.production.yaml'),
           ]
           compose(['config', '--quiet'])
-          for (const service of services) {
+          for (const service of selectedServices) {
             const image = record.images[service]
             try {
               inspect(image.reference)
@@ -391,6 +446,8 @@ async function release() {
               `import {${reader}} from './dist/config/environment.js'; import {readFileSync} from 'node:fs'; import {createPrivateKey} from 'node:crypto'; ${reader}(); createPrivateKey(readFileSync(process.env.GITHUB_APP_PRIVATE_KEY_PATH)); console.log('configuration-valid')`,
             ])
           }
+          if (prepared.reportDatabaseUrl)
+            compose(['run', '--rm', '--no-deps', '-T', '--pull', 'never', 'report', '--check'])
           if (current) {
             assert.equal(
               output('systemctl', ['show', 'pm2-root.service', '-p', 'UnitFileState', '--value']),

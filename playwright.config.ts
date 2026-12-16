@@ -39,9 +39,9 @@ export default defineConfig({
         DATABASE_URL: databaseUrl,
         REDIS_URL: redisUrl,
         LOG_LEVEL: 'warn',
-        GITHUB_APP_CLIENT_ID: '',
-        GITHUB_APP_CLIENT_SECRET: '',
-        GITHUB_APP_CALLBACK_URL: '',
+        GITHUB_APP_CLIENT_ID: 'r16-synthetic-client',
+        GITHUB_APP_CLIENT_SECRET: 'r16-synthetic-secret',
+        GITHUB_APP_CALLBACK_URL: `${apiOrigin}/auth/github/callback`,
         GITHUB_APP_PRIVATE_KEY_PATH: '',
         GITHUB_WEBHOOK_SECRET: webhookSecret,
         PLAN_GENERATION_MODELS_JSON:

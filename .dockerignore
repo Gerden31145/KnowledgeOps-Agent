@@ -16,6 +16,14 @@
 !deploy/Dockerfile
 !deploy/migrate/
 !deploy/migrate/package.json
+!deploy/report/
+!deploy/report/package.json
+!deploy/report/tsconfig.json
+!scripts/
+!scripts/first-cohort-report.ts
+!scripts/first-cohort-cleanup.ts
+!scripts/first-cohort/
+!scripts/first-cohort/**
 
 **/node_modules
 **/dist

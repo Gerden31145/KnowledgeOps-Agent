@@ -5,6 +5,7 @@ import { test, expect } from './course-generation.fixture.js'
 test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需要仓库', async ({ page, courseFlow: f }) => {
   await page.goto('/app/plan')
   await expect(page.getByRole('link', { name: '仓库接入' })).toHaveCount(0)
+  await expect(page.getByRole('radio', { name: /R16 合成模型/ })).toBeVisible()
   await page.getByLabel('学习目标', { exact: true }).fill('学习浏览器事件循环与 Vue 更新')
   await page
     .getByLabel('当前基础', { exact: true })

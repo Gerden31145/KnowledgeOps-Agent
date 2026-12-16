@@ -164,8 +164,8 @@ jobs:
       - name: Prepare isolated Compose configuration and versioned image names
         run: node scripts/ci-images.mjs prepare
 
-      - name: Build the four application images with scoped remote caches
-        run: docker compose --env-file deploy/.env.cd01 --profile tools build api worker web migrate
+      - name: Build the five application and reporting images with scoped remote caches
+        run: docker compose --env-file deploy/.env.cd01 --profile tools build api worker web migrate report
 
       - name: Record the images that will be verified
         run: node scripts/ci-images.mjs snapshot

@@ -23,6 +23,8 @@
 
 2026-12-11 V01 增补：镜像 job 将当前 `GITHUB_SHA` 同时作为 `APP_VERSION` 传给构建，Web source map 与三端运行时共用该 release。需要可读 Web 堆栈时，在 Actions Secrets 配置 `SENTRY_AUTH_TOKEN`，在 Actions Variables 配置 `SENTRY_ORG`、`SENTRY_PROJECT`；三者必须同时存在才会生成并上传 map，上传后从构建产物删除。Token 仅写入 CI 工作区 `.secrets/sentry-auth-token`，该目录同时被 Git 和 Docker context 排除；文件权限为 0600，只作为 Docker secret 使用，结束后删除，不进入镜像、GITHUB_ENV 或日志。文件位于 Compose 工作区内，避免 Bake 对上下文外 secret 的额外 `fs.read` 前置限制，不开放其他路径。普通无凭据构建关闭客户端和服务端 map，仍能正常交付。Sentry 上传失败默认终止构建，不能把未上传 map 的版本记为 V01 已验收。
 
+2026-12-16 V04 增补：此后新交付改为五个镜像，增加一次性 `report` 工具镜像和 `schemaVersion=2` 记录；CI 在隔离数据库创建默认只读角色，实际导出首计划漏斗 CSV 并检查用户 ID 与私密目标边界。Dockerfile 使用 BuildKit 内置前端完成既有 cache／secret 挂载，不再额外解析可变的 `docker/dockerfile:1` 前端镜像。五个镜像都通过后才生成完整交付记录。本文其余“四镜像”是 V04 前的历史操作与证据；历史 `schemaVersion=1` 记录不含报表能力，但 CD03 保留其兼容回滚路径。
+
 ## 2. 三种版本标识
 
 | 标识 | 表示什么 | 用在哪里 |

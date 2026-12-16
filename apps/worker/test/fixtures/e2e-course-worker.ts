@@ -29,12 +29,21 @@ export function createCoursePipelineWorker(database: DatabaseClient, redisUrl: s
   const prefix = `m7-course-${randomUUID()}`
   const common = { redisUrl, concurrency: 1, jobOptions: { attempts: 2, backoffDelayMs: 100 } }
   let courseModelCalls = 0
+  const state = { failNextPlan: false, failNextCourse: false }
   const plan = new BullMqPlanGenerationQueue({
     ...common,
     queueName: `${prefix}-plan`,
     processor: new PlanGenerationJobProcessor(
       new PlanGenerationRunRepository(database),
-      { generate: async () => validPlanGenerationOutput },
+      {
+        generate: async () => {
+          if (state.failNextPlan) {
+            state.failNextPlan = false
+            return null
+          }
+          return validPlanGenerationOutput
+        },
+      },
       new FinalizePlanGenerationRun(database),
     ),
   })
@@ -46,6 +55,10 @@ export function createCoursePipelineWorker(database: DatabaseClient, redisUrl: s
       {
         generate: async () => {
           courseModelCalls += 1
+          if (state.failNextCourse) {
+            state.failNextCourse = false
+            return null
+          }
           return validCourseLearningPackage
         },
       },
@@ -95,6 +108,7 @@ export function createCoursePipelineWorker(database: DatabaseClient, redisUrl: s
     100,
   )
   return {
+    state,
     get courseModelCalls() {
       return courseModelCalls
     },

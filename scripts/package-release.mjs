@@ -24,7 +24,12 @@ copyFileSync(
   'candidate-source/tests/deploy/empty-secrets/sentry-auth-token',
   join(bundle, 'tests/deploy/empty-secrets/sentry-auth-token'),
 )
-for (const name of ['production-release.mjs', 'release-record.mjs', 'ci-images.mjs'])
+for (const name of [
+  'production-release.mjs',
+  'release-record.mjs',
+  'ci-images.mjs',
+  'first-cohort-production.mjs',
+])
   copyFileSync(`scripts/${name}`, join(bundle, 'scripts', name))
 copyFileSync(join(directory, 'release.json'), join(bundle, 'release.json'))
 cpSync('candidate-source/prisma/migrations', join(bundle, 'migrations'), { recursive: true })

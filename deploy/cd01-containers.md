@@ -6,10 +6,10 @@
 
 ## 1. 两个主要入口
 
-- `deploy/Dockerfile`：共享构建过程，输出 api、worker、web 和一次性 migrate 目标。最终镜像携带运行产物；没有源代码目录或宿主机依赖的挂载。
+- `deploy/Dockerfile`：共享构建过程，输出 api、worker、web、一次性 migrate 和 V04 一次性 report 目标。最终镜像携带运行产物；没有源代码目录或宿主机依赖的挂载。
 - `deploy/compose.apps.yaml`：叠加到既有数据库/Redis 配置上，指定应用镜像、运行变量、网络、只读凭据目录和停机时间。生产依然使用原 knowledgeops 项目和数据卷，本段不切换生产。
 
-补充文件：`.dockerignore` 限制构建上下文；`deploy/migrate/package.json` 让迁移工具携带锁定版本的 Prisma CLI/dotenv；API/Worker 的 package.json `files` 字段确保部署包包含 dist；`compose.cd01.yaml` 和 `tests/deploy/` 只为隔离观察服务。
+补充文件：`.dockerignore` 限制构建上下文；`deploy/migrate/package.json` 让迁移工具携带锁定版本的 Prisma CLI/dotenv；`deploy/report/` 编译既有 V04 脚本并声明最小生产依赖；API/Worker 的 package.json `files` 字段确保部署包包含 dist；`compose.cd01.yaml` 和 `tests/deploy/` 只为隔离观察服务。
 
 容器中的 API/Worker 连接 `postgres:5432`、`redis:6379`；宿主机通过映射端口访问 API/Web。浏览器使用公开地址，不使用容器服务名。Web/API 在容器中监听 `0.0.0.0`，宿主机映射只监听 `127.0.0.1`。CD01 为它们额外连接 `host_access` 普通桥接网络；Worker、model、数据库和 Redis 只连接内部网络。数据库/Redis 的宿主机映射由 CD01 覆盖文件清除，Worker 没有公网端口。上述网络覆盖只用于本地练习。
 
@@ -32,10 +32,11 @@ docker compose --env-file deploy/.env.cd01 config --quiet
 ## 3. 构建镜像
 
 ```bash
-docker compose --env-file deploy/.env.cd01 --profile tools build api worker web migrate
+mkdir -p test-results/first-cohort-container
+docker compose --env-file deploy/.env.cd01 --profile tools build api worker web migrate report
 ```
 
-`build` 按 Dockerfile 制作镜像，不启动应用；`tools` 启用一次性迁移服务。四个目标共享依赖下载与构建层，首次需要下载依赖，之后可使用缓存。不要把构建成功记作应用启动、业务消费或生产发布成功。
+`build` 按 Dockerfile 制作镜像，不启动应用；`tools` 启用一次性迁移和报表服务。五个目标共享依赖下载与构建层，首次需要下载依赖，之后可使用缓存。不要把构建成功记作应用启动、业务消费或生产发布成功。V04 新增的 `report` 是一次性只读报表镜像，不随 API/Web/Worker 常驻启动；真实 CSV 演练和生产执行见 [首轮验证报表手册](../docs/evaluation/first-cohort-report-runbook.md)。
 
 ## 4. 先准备存储，再运行应用
 

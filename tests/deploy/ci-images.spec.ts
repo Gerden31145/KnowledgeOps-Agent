@@ -122,7 +122,7 @@ describe('CD02 verified image delivery', () => {
       return service.toUpperCase()
     })
     expect(maximum).toBe(2)
-    expect(results).toEqual(['API', 'WORKER', 'WEB', 'MIGRATE'])
+    expect(results).toEqual(['API', 'WORKER', 'WEB', 'MIGRATE', 'REPORT'])
   })
 
   it('stops assigning pushes after a failure and waits for in-flight work', async () => {

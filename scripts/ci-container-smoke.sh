@@ -7,8 +7,15 @@ set -euo pipefail
 compose=(docker compose --env-file deploy/.env.cd01)
 
 "${compose[@]}" config --quiet
+install -d -m 0777 "$REPORT_OUTPUT_DIR"
 "${compose[@]}" up -d --wait --wait-timeout 120 postgres redis
 "${compose[@]}" run --rm --no-deps -T --pull never migrate
+"${compose[@]}" exec -T postgres psql -U cd01 -d knowledgeops_cd01 --set ON_ERROR_STOP=on \
+  --command "CREATE ROLE cd01_report LOGIN PASSWORD 'cd01_report_local_only'" \
+  --command "GRANT CONNECT ON DATABASE knowledgeops_cd01 TO cd01_report" \
+  --command "GRANT USAGE ON SCHEMA public TO cd01_report" \
+  --command "GRANT SELECT ON ALL TABLES IN SCHEMA public TO cd01_report" \
+  --command "ALTER ROLE cd01_report SET default_transaction_read_only = on"
 "${compose[@]}" up -d --no-build --pull never --wait --wait-timeout 120 api web worker
 curl --noproxy '*' --max-time 10 -fsS http://127.0.0.1:14000/health/ready
 curl --noproxy '*' --max-time 10 -fsS -o /dev/null http://127.0.0.1:13200/
@@ -23,9 +30,29 @@ run_id=$(printf '%s' "$seed" | node --input-type=module -e '
   assert.match(result.runId, /^[a-f\d-]{36}$/i);
   console.log(result.runId);
 ')
+user_id=$(printf '%s' "$seed" | node --input-type=module -e '
+  import { readFileSync } from "node:fs";
+  console.log(JSON.parse(readFileSync(0, "utf8")).userId);
+')
 "${compose[@]}" run --rm --no-deps -T --pull never worker \
   node --input-type=module - check "$run_id" < tests/deploy/cd01-fixture.mjs \
   > "$RUNNER_TEMP/cd02-before.json"
+"${compose[@]}" run --rm --no-deps -T --pull never report --check
+"${compose[@]}" run --rm --no-deps -T --pull never report \
+  --users="$user_id" --report=first_cohort_funnel
+REPORT_USER_ID="$user_id" node --input-type=module <<'NODE'
+import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+const directory = join(process.env.REPORT_OUTPUT_DIR, 'test-results/first-cohort')
+const files = readdirSync(directory).filter((name) => name.startsWith('first_cohort_funnel-'))
+assert.equal(files.length, 1)
+const csv = readFileSync(join(directory, files[0]), 'utf8')
+assert.ok(csv.includes('"recordType","userId"'))
+assert.ok(csv.includes(process.env.REPORT_USER_ID))
+assert.ok(!csv.includes('Learn Docker application deployment'))
+console.log('cd02-first-cohort-report-verified')
+NODE
 
 "${compose[@]}" stop api web worker
 for service in api web worker; do
