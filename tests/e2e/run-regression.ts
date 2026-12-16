@@ -13,7 +13,7 @@ try {
       fileURLToPath(new URL('../../node_modules/vitest/vitest.mjs', import.meta.url)),
       'run',
       '--config',
-      'vitest.integration.r16.config.ts',
+      'tests/config/vitest.integration.r16.config.ts',
       ...process.argv.slice(2),
     ],
     {

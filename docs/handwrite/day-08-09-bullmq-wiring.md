@@ -88,7 +88,7 @@ registerPlanGenerationWorker(options): PlanGenerationWorker
 - `apps/worker/src/outbox/**`；
 - `apps/worker/src/worker-runtime.service.ts`；
 - `apps/worker/src/plan-generation/plan-generation-job-processor.ts`；
-- `vitest.handwrite.day-08-09.config.ts`。
+- `tests/config/vitest.handwrite.day-08-09.config.ts`。
 
 ## 建议时间分配
 

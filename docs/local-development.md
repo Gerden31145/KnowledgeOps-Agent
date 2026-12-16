@@ -1730,7 +1730,7 @@ pnpm test:integration:r16 apps/worker/test/plan-generation-run.repository.integr
 | 取证提交前后进程退出、数据库连接中断 | github-evidence-processing.integration.ts：真实测试子进程/队列及 TCP 连接门，恢复不重复交接、不覆盖成功 |
 | 旧版本、旧绑定、旧尝试返回 | 对应 Finalizer/consumer 用例：拒绝失效材料，不修改新状态 |
 
-首读 `.github/workflows/ci.yml` 与 `apps/worker/test/plan-generation-run.repository.integration.ts` 新用例。CI 中两个独立作业分别负责质量/构建和数据库/浏览器回归；回归作业自建临时 PostgreSQL、Redis，标记专用库，安装 Chromium 后顺序运行集成和 E2E，保留报告与失败 trace 7 天。`vitest.integration.r16.config.ts` 负责选范围，`tests/e2e/run-regression.ts` 负责安全连接、迁移和透传失败退出码。
+首读 `.github/workflows/ci.yml` 与 `apps/worker/test/plan-generation-run.repository.integration.ts` 新用例。CI 中两个独立作业分别负责质量/构建和数据库/浏览器回归；回归作业自建临时 PostgreSQL、Redis，标记专用库，安装 Chromium 后顺序运行集成和 E2E，保留报告与失败 trace 7 天。`tests/config/vitest.integration.r16.config.ts` 负责选范围，`tests/e2e/run-regression.ts` 负责安全连接、迁移和透传失败退出码。
 
 浏览器安装/报告留存参考 [Playwright 官方 CI 流程](https://playwright.dev/docs/ci-intro)，临时数据库按 [GitHub 官方 service container 方式](https://docs.github.com/en/actions/tutorials/use-containerized-services/create-postgresql-service-containers) 配置；复用仓库已有 Action/Node/pnpm 版本，不引入生产凭据。普通 Pull Request、main 推送或手动工作流可触发。当前工作流仅在本地修改，**尚未推送或获得远端 CI 首次运行证据**，本地通过不等同于 GitHub Actions 已通过。
 

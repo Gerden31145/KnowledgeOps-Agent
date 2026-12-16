@@ -2447,7 +2447,7 @@ M6 沿既定 R16 至 R19 推进：R16 核心浏览器闭环、双用户隔离、
 
 用户“进入下一段”，按既有 M6 授权集中工程收尾，不逐条另开故障课程。本段一个重点为“把已验证的不变量变成 CI 持续执行的检查”，学习目标约 15 至 20 分钟计入原 3 小时。累计用户实报仍约 100 分钟，不把 AI 编码、环境恢复或命令等待时间算作学习投入。
 
-新增 vitest.integration.r16.config.ts，明确选择 11 个已有数据库/Worker/安装授权测试文件，关闭文件并行，避免 Dispatcher 或对账扫描其他文件的待办。新增 tests/e2e/run-regression.ts 与 pnpm test:integration:r16，复用 Playwright 的 loopback 连接限制、专用库标记与 migrate deploy；只把数据库/Redis 连接交给测试，外部密钥清空，失败保留非零退出码。已有覆盖包括投递确认丢失、原子回滚、模型调用前预留失败、调用后结算失败、已记账结果重放、报告/Task/依赖解锁同事务、旧版本/绑定拒绝，以及专属取证进程强杀与测试 TCP 连接门断连。未停止共享数据库来制造故障，不扩张为所有生产环境崩溃的证明。
+新增 tests/config/vitest.integration.r16.config.ts，明确选择 11 个已有数据库/Worker/安装授权测试文件，关闭文件并行，避免 Dispatcher 或对账扫描其他文件的待办。新增 tests/e2e/run-regression.ts 与 pnpm test:integration:r16，复用 Playwright 的 loopback 连接限制、专用库标记与 migrate deploy；只把数据库/Redis 连接交给测试，外部密钥清空，失败保留非零退出码。已有覆盖包括投递确认丢失、原子回滚、模型调用前预留失败、调用后结算失败、已记账结果重放、报告/Task/依赖解锁同事务、旧版本/绑定拒绝，以及专属取证进程强杀与测试 TCP 连接门断连。未停止共享数据库来制造故障，不扩张为所有生产环境崩溃的证明。
 
 核对 PRD 后只补一个明确缺口：plan-generation-run.repository.integration.ts 新增“计划成功后连续三次重放”。复用真实 Repository/Processor/Finalizer，模型使用既有合成计划；每轮重建消费者对象、传相同 generationRunId，均返回原 planId，数据库完整计划图、Run 终态及版本保持一致，模型总调用一次。此用例直接调用 Processor，不声称是三次真实 Redis 重投；队列传输及稳定 Job ID 由其他已有用例覆盖。不修改已完成手写或产品业务逻辑。
 

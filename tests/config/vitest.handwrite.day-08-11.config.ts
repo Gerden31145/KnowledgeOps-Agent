@@ -5,7 +5,9 @@ import { defineConfig } from 'vitest/config'
 export default defineConfig({
   resolve: {
     alias: {
-      '#app': fileURLToPath(new URL('./apps/web/test/support/nuxt-app-stub.ts', import.meta.url)),
+      '#app': fileURLToPath(
+        new URL('../../apps/web/test/support/nuxt-app-stub.ts', import.meta.url),
+      ),
     },
   },
   test: {
