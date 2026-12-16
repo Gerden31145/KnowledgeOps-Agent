@@ -1,7 +1,7 @@
 # 首轮用户验证数据监控：实施设计与验收草案
 
 - 日期：2026-12-11。
-- 状态：V01/V02 `DONE`，用户分别实报投入约 2.5 小时和约 2 小时。V03 当前 `DOCUMENTING`，无新增手写；实现、本地迁移、24 项定向集成、完整质量检查、生产构建、23 项 Chromium、导读与短复述已完成，用户实报学习投入约 1.5 小时，本地收尾提交与 CI 容器冒烟待完成。V04 未启动。
+- 状态：V01/V02/V03 `DONE`，用户分别实报投入约 2.5 小时、约 2 小时和约 1.5 小时。V03 实现、本地迁移、24 项定向集成、完整质量检查、生产构建、23 项 Chromium、导读、短复述和 CI 49708792076 四镜像构建／容器冒烟均已完成，无新增手写。V04 未启动。
 - 上位决策：[ADR 0007](../adr/0007-first-cohort-observability.md)。
 
 ## 1. 阶段目标与边界
@@ -28,7 +28,7 @@ OUT：
 | --- | --- | --- | --- |
 | V01 版本与异常关联 | 同一 commit 的 Web/API/Worker 异常按 release 可检索，requestId 与日志互通 | 2.5—3.5 小时，含 Sentry 最小入门 | `DONE`，实际约 2.5 小时 |
 | V02 行为事件与匿名身份 | 访客提交经 OAuth 合并到本人；核心里程碑幂等落库，多计划和跨用户不串联 | 4—5 小时 | `DONE`，实际约 2 小时 |
-| V03 全模型调用账本 | 成功、业务失败、解析失败和用量未知均有可解释的 Token／费用记录 | 3—4 小时 | `DOCUMENTING`，实际约 1.5 小时，收尾中 |
+| V03 全模型调用账本 | 成功、业务失败、解析失败和用量未知均有可解释的 Token／费用记录 | 3—4 小时 | `DONE`，实际约 1.5 小时 |
 | V04 SQL 与测试日演练 | 四类查询输出逐用户明细，合成全链路通过隐私、幂等、故障和部署检查 | 2.5—3.5 小时 | `NOT_STARTED` |
 
 合计确认 **12—16 小时**，包含实现、验证、导读、短复述和文档，不是完成日期承诺。每个单元只保持一个主要新概念，单元完成后再进入下一个；Sentry 账号或生产配置受阻时记录 `BLOCKED`，不假装异常监控已验收。
@@ -266,10 +266,10 @@ V02 为 `DONE`。90 天清理 SQL／运维说明、四类分析 SQL 和完整测
 - 完整 `pnpm check` 通过：格式、ESLint、全 workspace／E2E 类型检查、Prisma validate、90 个测试文件共 793 项测试，其中 `tests/deploy/` 28 项通过。完整 `pnpm build` 通过；未配置 Sentry 上传凭据时沿用 V01 的 source map 关闭行为。
 - 完整 Chromium 23 项通过，独立 E2E 数据库成功应用新迁移，未调用真实付费模型。
 - WSL Docker Compose 以 `APP_VERSION=v03-local` 执行标准 `config --quiet` 通过。
-- V03 新迁移的四镜像构建与容器冒烟尚未执行；当前 `scripts/ci-container-smoke.sh` 限定 GitHub Actions，V02 的旧 CI 不覆盖新迁移。本轮未提交或推送以触发新 CI。
+- 实现提交 `506eed8` 推送后，GitHub Actions [CI 49708792076](https://github.com/Gerden31145/KnowledgeOps-Agent/actions/runs/49708792076) 整体成功。Quality and build、Core reliability and browser flows、Verify and publish container images 三个 job 均为 success；容器 job 的四镜像构建以及“Verify migration, HTTP, queue consumption and persisted data”步骤均成功，补齐 V03 新迁移的容器冒烟证据。
 
-### 当前边界与下一步
+### 学习结论与最终边界
 
 V03 导读理解确认和短复述已完成，无手写关卡。用户能说明供应商 usage 经适配器交给 Worker 并写入对应执行记录、用量与业务结果分离，以及上游无响应不能记零；复述后校准了各执行创建／重试时先读取当时目录并写入快照、Worker 后续读取的时机，并补充 `buildModelAccounting` 与 `apps/worker/test/model-accounting.spec.ts` 的定向验证入口。用户实报累计学习投入约 1.5 小时，低于 3—4 小时预算，不据此扩大范围。
 
-V03 当前进入 `DOCUMENTING`，尚待本地收尾提交和 CI 四镜像构建／容器冒烟，不提前宣告 `DONE`。四类固定 SQL／CSV 与完整测试日演练属于 V04，不在本单元提前实现。未执行生产发布、真实测试用户采集或真实付费模型调用。
+V03 为 `DONE`。四类固定 SQL／CSV 与完整测试日演练属于 V04，尚未启动，需要先完成范围讲解与首次实现授权。未执行生产发布、真实测试用户采集或真实付费模型调用。
