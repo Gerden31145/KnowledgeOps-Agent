@@ -30,3 +30,5 @@ Thumbs.db
 # Disposable learning labs; keep only the usage policy.
 /apps/*/playground/*
 !/apps/*/playground/README.md
+
+/问答.md
