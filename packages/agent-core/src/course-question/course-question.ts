@@ -1,6 +1,8 @@
 import { courseQuestionDepthSchema, courseSectionSchema } from '@knowledgeops/contracts'
 import { z } from 'zod'
 
+import { unwrapModelCallResponse, type ModelUsage } from '../models/model-usage.js'
+
 export const COURSE_QUESTION_PROMPT_VERSION = 'course-question-v1'
 export const COURSE_QUESTION_OUTPUT_SCHEMA_VERSION = 'course-question-output-v1'
 
@@ -63,6 +65,7 @@ export const courseQuestionRequestSchema = z
 
 export interface CourseQuestionOptions {
   signal?: AbortSignal
+  onUsage?: (usage: ModelUsage | null) => void
 }
 
 export interface CourseQuestionPort {
@@ -91,9 +94,9 @@ export async function generateCourseQuestionAnswer(
   if (parsedRequest.data.history.length > policy.historyLimit)
     throw new InvalidCourseQuestionRequestError()
 
-  const parsedAnswer = courseQuestionAnswerSchema.safeParse(
-    await port.answer(parsedRequest.data, options),
-  )
+  const response = unwrapModelCallResponse(await port.answer(parsedRequest.data, options))
+  options?.onUsage?.(response.usage)
+  const parsedAnswer = courseQuestionAnswerSchema.safeParse(response.candidate)
   if (!parsedAnswer.success || parsedAnswer.data.answer.length > policy.maxAnswerCharacters)
     throw new InvalidCourseQuestionAnswerError()
   return parsedAnswer.data

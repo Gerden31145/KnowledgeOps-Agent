@@ -9,6 +9,8 @@ import {
 } from '@knowledgeops/contracts'
 import { z } from 'zod'
 
+import { unwrapModelCallResponse, type ModelUsage } from '../models/model-usage.js'
+
 const ONE_DAY_MS = 24 * 60 * 60 * 1_000
 
 export const PLAN_GENERATION_LIMITS = {
@@ -211,6 +213,7 @@ export type PlanGenerationOutput = z.infer<typeof planGenerationOutputSchema>
 
 export interface PlanGenerationOptions {
   signal?: AbortSignal
+  onUsage?: (usage: ModelUsage | null) => void
 }
 
 export interface PlanGenerationPort {
@@ -244,8 +247,9 @@ export async function generatePlanCandidate(
     throw new InvalidPlanGenerationRequestError(parsedRequest.error)
   }
 
-  const candidate = await port.generate(parsedRequest.data, options)
-  const parsedCandidate = planGenerationOutputSchema.safeParse(candidate)
+  const response = unwrapModelCallResponse(await port.generate(parsedRequest.data, options))
+  options?.onUsage?.(response.usage)
+  const parsedCandidate = planGenerationOutputSchema.safeParse(response.candidate)
 
   if (!parsedCandidate.success) {
     throw new InvalidPlanGenerationOutputError(parsedCandidate.error)

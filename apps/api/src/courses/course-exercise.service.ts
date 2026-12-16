@@ -12,6 +12,9 @@ import { Prisma, recordProductEvent, type DatabaseClient } from '@knowledgeops/d
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 
+import type { ApiEnvironment } from '../config/environment.js'
+import { readPlanGenerationModelPricing } from '../plan-generation/plan-generation-model-catalog.js'
+
 export class CourseExerciseNotFoundError extends Error {
   override readonly name = 'CourseExerciseNotFoundError'
 }
@@ -24,6 +27,7 @@ export class CourseExerciseService {
     private readonly database: DatabaseClient,
     private readonly clock: () => Date = () => new Date(),
     private readonly appVersion = 'development',
+    private readonly models: ApiEnvironment['PLAN_GENERATION_MODELS_JSON'] = [],
   ) {}
 
   async submit(
@@ -83,6 +87,10 @@ export class CourseExerciseService {
         })
         if (active) throw new CourseExerciseConflictError('已有一次练习正在验收，请等待结果')
 
+        const pricing = readPlanGenerationModelPricing(
+          this.models,
+          version.generationRun.modelCatalogId,
+        )
         const now = this.clock()
         const submission = await tx.courseExerciseSubmission.create({
           data: {
@@ -98,6 +106,7 @@ export class CourseExerciseService {
             modelCatalogId: version.generationRun.modelCatalogId,
             modelProvider: version.generationRun.modelProvider,
             modelName: version.generationRun.modelName,
+            ...(pricing ? { pricingSnapshot: pricing } : {}),
           },
         })
         const payload = courseExerciseRequestedEventPayloadSchema.parse({

@@ -6,6 +6,7 @@ import {
   type StartTaskResponse,
 } from '@knowledgeops/contracts'
 import { Prisma, recordProductEvent, type DatabaseClient } from '@knowledgeops/database'
+import type { ApiEnvironment } from '../config/environment.js'
 import { requestCourseGenerationForTask } from '../courses/course-generation.repository.js'
 
 import {
@@ -25,6 +26,7 @@ export class PlanLifecycleRepository {
     private readonly clock: Clock = () => new Date(),
     private readonly courseGenerationTimeoutMs = 180_000,
     private readonly appVersion = 'development',
+    private readonly models: ApiEnvironment['PLAN_GENERATION_MODELS_JSON'] = [],
   ) {}
 
   async archivePlan(planId: string, actorUserId: string): Promise<ArchivePlanResponse> {
@@ -113,6 +115,8 @@ export class PlanLifecycleRepository {
           task.id,
           confirmedAt,
           this.courseGenerationTimeoutMs,
+          undefined,
+          this.models,
         )
       await recordProductEvent(transaction, {
         eventName: 'plan_confirmed',

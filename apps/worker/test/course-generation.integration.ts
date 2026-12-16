@@ -17,6 +17,17 @@ import { FinalizeCourseGenerationRun } from '../src/course-generation/finalize-c
 const databaseUrl = process.env.DATABASE_URL
 if (!databaseUrl) throw new Error('DATABASE_URL is required for the M7 integration test')
 const database = createDatabaseClient(databaseUrl)
+const CURRENT_MODELS = [
+  {
+    id: 'openai-primary',
+    model: 'test-model',
+    pricing: {
+      currency: 'CNY' as const,
+      inputMicrounitsPerMillionTokens: 2_000_000,
+      outputMicrounitsPerMillionTokens: 4_000_000,
+    },
+  },
+]
 
 async function createCoursePlan() {
   const userId = randomUUID()
@@ -39,6 +50,11 @@ async function createCoursePlan() {
               modelCatalogId: 'openai-primary',
               modelProvider: 'openai',
               modelName: 'test-model',
+              pricingSnapshot: {
+                currency: 'CNY',
+                inputMicrounitsPerMillionTokens: 1_000_000,
+                outputMicrounitsPerMillionTokens: 2_000_000,
+              },
               promptVersion: 'plan-generation-v3',
               outputSchemaVersion: 'plan-generation-output-v3',
               queuedAt: now,
@@ -51,9 +67,25 @@ async function createCoursePlan() {
   })
   await new PlanGenerationJobProcessor(
     new PlanGenerationRunRepository(database),
-    { generate: async () => validPlanGenerationOutput },
+    {
+      generate: async () => ({
+        candidate: validPlanGenerationOutput,
+        usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150 },
+      }),
+    },
     new FinalizePlanGenerationRun(database),
   ).process({ generationRunId: planRunId })
+  expect(
+    await database.planGenerationRun.findUniqueOrThrow({ where: { id: planRunId } }),
+  ).toMatchObject({
+    appVersion: 'development',
+    modelAccounting: {
+      usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150 },
+      costMicrounits: 200,
+      usageComplete: true,
+      warnings: [],
+    },
+  })
   const plan = await database.plan.findUniqueOrThrow({
     where: { generationRunId: planRunId },
     include: { stages: { include: { tasks: { include: { course: true } } } } },
@@ -86,7 +118,13 @@ describe('M7 course learning package persistence', () => {
         }),
       ).toBe(1)
 
-      const lifecycle = new PlanLifecycleRepository(database)
+      const lifecycle = new PlanLifecycleRepository(
+        database,
+        () => new Date(),
+        180_000,
+        'development',
+        CURRENT_MODELS,
+      )
       await lifecycle.confirmPlan(plan.id, userId)
       await lifecycle.confirmPlan(plan.id, userId)
       expect(
@@ -106,7 +144,10 @@ describe('M7 course learning package persistence', () => {
         }),
       ).toBe(1)
 
-      const generate = vi.fn(async () => validCourseLearningPackage)
+      const generate = vi.fn(async () => ({
+        candidate: validCourseLearningPackage,
+        usage: { inputTokens: 200, outputTokens: 100, totalTokens: 300 },
+      }))
       const processor = courseProcessor(generate)
       expect(await processor.process({ generationRunId: initialRun.id })).toMatchObject({
         status: 'SUCCEEDED',
@@ -121,6 +162,18 @@ describe('M7 course learning package persistence', () => {
           where: { deduplicationKey: `course-ready:${firstTask}`, userId, planId: plan.id },
         }),
       ).toBe(1)
+      expect(
+        await database.courseGenerationRun.findUniqueOrThrow({ where: { id: initialRun.id } }),
+      ).toMatchObject({
+        appVersion: 'development',
+        pricingSnapshot: CURRENT_MODELS[0]!.pricing,
+        modelAccounting: {
+          usage: { inputTokens: 200, outputTokens: 100, totalTokens: 300 },
+          costMicrounits: 800,
+          usageComplete: true,
+          warnings: [],
+        },
+      })
       const saved = await database.course.findUniqueOrThrow({
         where: { id: initialRun.courseId },
         include: { versions: { include: { exerciseSet: true } } },

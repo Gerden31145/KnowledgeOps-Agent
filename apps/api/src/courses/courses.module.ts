@@ -17,18 +17,33 @@ import { CourseQuestionService } from './course-question.service.js'
       provide: CourseGenerationRepository,
       inject: [DatabaseService, API_ENVIRONMENT],
       useFactory: (database: DatabaseService, environment: ApiEnvironment) =>
-        new CourseGenerationRepository(database.client, environment.COURSE_GENERATION_TIMEOUT_MS),
+        new CourseGenerationRepository(
+          database.client,
+          environment.COURSE_GENERATION_TIMEOUT_MS,
+          () => new Date(),
+          environment.PLAN_GENERATION_MODELS_JSON,
+        ),
     },
     {
       provide: CourseQuestionService,
-      inject: [DatabaseService],
-      useFactory: (database: DatabaseService) => new CourseQuestionService(database.client),
+      inject: [DatabaseService, API_ENVIRONMENT],
+      useFactory: (database: DatabaseService, environment: ApiEnvironment) =>
+        new CourseQuestionService(
+          database.client,
+          () => new Date(),
+          environment.PLAN_GENERATION_MODELS_JSON,
+        ),
     },
     {
       provide: CourseExerciseService,
       inject: [DatabaseService, API_ENVIRONMENT],
       useFactory: (database: DatabaseService, environment: ApiEnvironment) =>
-        new CourseExerciseService(database.client, () => new Date(), environment.APP_VERSION),
+        new CourseExerciseService(
+          database.client,
+          () => new Date(),
+          environment.APP_VERSION,
+          environment.PLAN_GENERATION_MODELS_JSON,
+        ),
     },
   ],
 })

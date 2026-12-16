@@ -477,6 +477,9 @@ model CourseGenerationRun {
   modelProvider        String                 @map("model_provider") @db.VarChar(64)
   modelName            String                 @map("model_name") @db.VarChar(160)
   modelReasoningEffort String?                @map("model_reasoning_effort") @db.VarChar(16)
+  pricingSnapshot      Json?                  @map("pricing_snapshot") @db.JsonB
+  modelAccounting      Json?                  @map("model_accounting") @db.JsonB
+  appVersion           String?                @map("app_version") @db.VarChar(64)
   promptVersion        String                 @map("prompt_version") @db.VarChar(64)
   outputSchemaVersion  String                 @map("output_schema_version") @db.VarChar(64)
   profileSnapshot      Json                   @default("[]") @map("profile_snapshot") @db.JsonB
@@ -532,6 +535,9 @@ model CourseQuestion {
   modelCatalogId   String               @map("model_catalog_id") @db.VarChar(100)
   modelProvider    String               @map("model_provider") @db.VarChar(64)
   modelName        String               @map("model_name") @db.VarChar(160)
+  pricingSnapshot  Json?                @map("pricing_snapshot") @db.JsonB
+  modelAccounting  Json?                @map("model_accounting") @db.JsonB
+  appVersion       String?              @map("app_version") @db.VarChar(64)
   executionVersion Int                  @default(0) @map("execution_version")
   deadlineAt       DateTime?            @map("deadline_at") @db.Timestamptz(3)
   completedAt      DateTime?            @map("completed_at") @db.Timestamptz(3)
@@ -572,6 +578,9 @@ model CourseExerciseSubmission {
   modelCatalogId        String                         @map("model_catalog_id") @db.VarChar(100)
   modelProvider         String                         @map("model_provider") @db.VarChar(64)
   modelName             String                         @map("model_name") @db.VarChar(160)
+  pricingSnapshot       Json?                          @map("pricing_snapshot") @db.JsonB
+  modelAccounting       Json?                          @map("model_accounting") @db.JsonB
+  appVersion            String?                        @map("app_version") @db.VarChar(64)
   executionVersion      Int                            @default(0) @map("execution_version")
   deadlineAt            DateTime?                      @map("deadline_at") @db.Timestamptz(3)
   completedAt           DateTime?                      @map("completed_at") @db.Timestamptz(3)
@@ -588,16 +597,16 @@ model CourseExerciseSubmission {
 }
 
 model KnowledgePoint {
-  id                String                    @id @default(uuid()) @db.Uuid
-  planId            String                    @map("plan_id") @db.Uuid
-  key               String                    @db.VarChar(64)
-  title             String                    @db.VarChar(120)
-  description       String                    @db.VarChar(500)
-  plan              Plan                      @relation(fields: [planId], references: [id], onDelete: Cascade)
-  courses           CourseKnowledgePoint[]
-  evidence          CourseKnowledgeEvidence[]
-  masteries         KnowledgeMastery[]
-  createdAt         DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
+  id          String                    @id @default(uuid()) @db.Uuid
+  planId      String                    @map("plan_id") @db.Uuid
+  key         String                    @db.VarChar(64)
+  title       String                    @db.VarChar(120)
+  description String                    @db.VarChar(500)
+  plan        Plan                      @relation(fields: [planId], references: [id], onDelete: Cascade)
+  courses     CourseKnowledgePoint[]
+  evidence    CourseKnowledgeEvidence[]
+  masteries   KnowledgeMastery[]
+  createdAt   DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@unique([planId, key])
   @@map("knowledge_points")
@@ -616,16 +625,16 @@ model CourseKnowledgePoint {
 }
 
 model CourseKnowledgeEvidence {
-  id                String                    @id @default(uuid()) @db.Uuid
-  submissionId      String                    @map("submission_id") @db.Uuid
-  knowledgePointId  String                    @map("knowledge_point_id") @db.Uuid
-  questionId        String                    @map("question_id") @db.VarChar(64)
+  id                String                      @id @default(uuid()) @db.Uuid
+  submissionId      String                      @map("submission_id") @db.Uuid
+  knowledgePointId  String                      @map("knowledge_point_id") @db.Uuid
+  questionId        String                      @map("question_id") @db.VarChar(64)
   kind              CourseKnowledgeEvidenceKind @map("kind")
   score             Int
-  misconceptionTags Json                      @default("[]") @map("misconception_tags") @db.JsonB
-  createdAt         DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
-  submission        CourseExerciseSubmission  @relation(fields: [submissionId], references: [id], onDelete: Cascade)
-  knowledgePoint    KnowledgePoint            @relation(fields: [knowledgePointId], references: [id], onDelete: Cascade)
+  misconceptionTags Json                        @default("[]") @map("misconception_tags") @db.JsonB
+  createdAt         DateTime                    @default(now()) @map("created_at") @db.Timestamptz(3)
+  submission        CourseExerciseSubmission    @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  knowledgePoint    KnowledgePoint              @relation(fields: [knowledgePointId], references: [id], onDelete: Cascade)
 
   @@unique([submissionId, knowledgePointId, questionId])
   @@index([knowledgePointId, createdAt])
@@ -633,17 +642,17 @@ model CourseKnowledgeEvidence {
 }
 
 model KnowledgeMastery {
-  id                String               @id @default(uuid()) @db.Uuid
-  userId            String               @map("user_id") @db.Uuid
-  knowledgePointId  String               @map("knowledge_point_id") @db.Uuid
+  id                String                @id @default(uuid()) @db.Uuid
+  userId            String                @map("user_id") @db.Uuid
+  knowledgePointId  String                @map("knowledge_point_id") @db.Uuid
   level             KnowledgeMasteryLevel
   score             Int
-  evidenceCount     Int                  @map("evidence_count")
-  misconceptionTags Json                 @default("[]") @map("misconception_tags") @db.JsonB
-  user              User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
-  knowledgePoint    KnowledgePoint       @relation(fields: [knowledgePointId], references: [id], onDelete: Cascade)
-  createdAt         DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt         DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+  evidenceCount     Int                   @map("evidence_count")
+  misconceptionTags Json                  @default("[]") @map("misconception_tags") @db.JsonB
+  user              User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  knowledgePoint    KnowledgePoint        @relation(fields: [knowledgePointId], references: [id], onDelete: Cascade)
+  createdAt         DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@unique([userId, knowledgePointId])
   @@index([knowledgePointId, level])
@@ -659,6 +668,9 @@ model PlanGenerationRun {
   modelProvider        String                 @map("model_provider") @db.VarChar(64)
   modelName            String                 @map("model_name") @db.VarChar(160)
   modelReasoningEffort String?                @map("model_reasoning_effort") @db.VarChar(16)
+  pricingSnapshot      Json?                  @map("pricing_snapshot") @db.JsonB
+  modelAccounting      Json?                  @map("model_accounting") @db.JsonB
+  appVersion           String?                @map("app_version") @db.VarChar(64)
   promptVersion        String                 @map("prompt_version") @db.VarChar(64)
   outputSchemaVersion  String                 @map("output_schema_version") @db.VarChar(64)
   errorCode            String?                @map("error_code") @db.VarChar(64)

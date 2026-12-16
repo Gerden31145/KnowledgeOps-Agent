@@ -156,7 +156,9 @@ export {
   type SubmitCourseExerciseInput,
 } from './http/course-exercise.js'
 export {
+  modelPricingSchema,
   planGenerationModelSnapshotSchema,
+  type ModelPricing,
   type PlanGenerationModelSnapshot,
 } from './domain/plan-generation-model.js'
 export {

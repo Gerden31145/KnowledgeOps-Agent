@@ -11,6 +11,8 @@ import type {
 } from '@knowledgeops/contracts'
 import { Logger } from '@nestjs/common'
 
+import { buildModelAccounting, readModelUsageFromError } from '../model-accounting.js'
+
 import type { CourseQuestionExecutionRepository } from './course-question-execution.repository.js'
 
 export type CourseQuestionJobResult =
@@ -49,9 +51,13 @@ export class CourseQuestionJobProcessor {
     const timeout = AbortSignal.timeout(
       Math.max(1, question.deadlineAt.getTime() - this.clock().getTime()),
     )
+    let usage: Parameters<typeof buildModelAccounting>[0] = null
     try {
       const candidate = await generateCourseQuestionAnswer(this.model, question.request, {
         signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
+        onUsage: (value) => {
+          usage = value
+        },
       })
       const completedAt = this.clock()
       if (completedAt >= question.deadlineAt) throw new CourseQuestionDeadlineError()
@@ -60,6 +66,7 @@ export class CourseQuestionJobProcessor {
         question.expectedVersion,
         candidate.answer,
         completedAt,
+        buildModelAccounting(usage, question.pricing),
       )
       if (saved.status === 'RECORDED')
         return { questionId: question.questionId, status: 'SUCCEEDED' }
@@ -94,6 +101,7 @@ export class CourseQuestionJobProcessor {
         question.expectedVersion,
         errorCode,
         this.clock(),
+        buildModelAccounting(usage ?? readModelUsageFromError(error), question.pricing),
       )
       if (recorded.status === 'SKIPPED')
         return {

@@ -9,6 +9,9 @@ import { Prisma, type DatabaseClient } from '@knowledgeops/database'
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 
+import type { ApiEnvironment } from '../config/environment.js'
+import { readPlanGenerationModelPricing } from '../plan-generation/plan-generation-model-catalog.js'
+
 const courseContentSchema = z.object({ sections: z.array(courseSectionSchema) }).strict()
 
 export class CourseQuestionNotFoundError extends Error {
@@ -23,6 +26,7 @@ export class CourseQuestionService {
   constructor(
     private readonly database: DatabaseClient,
     private readonly clock: () => Date = () => new Date(),
+    private readonly models: ApiEnvironment['PLAN_GENERATION_MODELS_JSON'] = [],
   ) {}
 
   async ask(
@@ -68,6 +72,10 @@ export class CourseQuestionService {
         )
           throw new CourseQuestionConflictError('选中文字不属于当前课程区块')
 
+        const pricing = readPlanGenerationModelPricing(
+          this.models,
+          version.generationRun.modelCatalogId,
+        )
         const now = this.clock()
         const question = await tx.courseQuestion.create({
           data: {
@@ -84,6 +92,7 @@ export class CourseQuestionService {
             modelCatalogId: version.generationRun.modelCatalogId,
             modelProvider: version.generationRun.modelProvider,
             modelName: version.generationRun.modelName,
+            ...(pricing ? { pricingSnapshot: pricing } : {}),
           },
         })
         const payload = courseQuestionRequestedEventPayloadSchema.parse({ questionId: question.id })

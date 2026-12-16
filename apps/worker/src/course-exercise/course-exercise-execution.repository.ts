@@ -14,6 +14,12 @@ import {
 import { recordProductEvent, type DatabaseClient } from '@knowledgeops/database'
 import { z } from 'zod'
 
+import {
+  buildModelAccounting,
+  readModelPricing,
+  type ModelAccounting,
+} from '../model-accounting.js'
+
 import { unlockDependentTasks } from '../verification/unlock-dependent-tasks.js'
 import { recordFirstSubmissionKnowledge } from './course-knowledge-mastery.repository.js'
 
@@ -22,6 +28,7 @@ export interface ClaimedCourseExercise {
   deadlineAt: Date
   exerciseSet: ExerciseSetBody
   expectedVersion: number
+  pricing: ReturnType<typeof readModelPricing>
   request: CourseFollowUpVerificationRequest
   submissionId: string
 }
@@ -103,6 +110,7 @@ export class CourseExerciseExecutionRepository {
               errorCode: 'RUN_DEADLINE_EXCEEDED',
               completedAt: now,
               executionVersion: { increment: 1 },
+              appVersion: this.appVersion,
             },
           })
           return { status: 'FAILED' }
@@ -146,6 +154,7 @@ export class CourseExerciseExecutionRepository {
           deadlineAt: new Date(now.getTime() + timeoutMs),
           exerciseSet,
           expectedVersion: submission.executionVersion + 1,
+          pricing: readModelPricing(submission.pricingSnapshot),
           request,
           submissionId: submission.id,
         }
@@ -157,6 +166,11 @@ export class CourseExerciseExecutionRepository {
             errorCode: 'COURSE_EXERCISE_REQUEST_INVALID',
             completedAt: now,
             executionVersion: { increment: 1 },
+            appVersion: this.appVersion,
+            modelAccounting: buildModelAccounting(
+              null,
+              readModelPricing(submission.pricingSnapshot),
+            ),
           },
         })
         return { status: 'FAILED' }
@@ -170,6 +184,8 @@ export class CourseExerciseExecutionRepository {
           executionVersion: { increment: 1 },
           errorCode: null,
           completedAt: null,
+          appVersion: this.appVersion,
+          modelAccounting: buildModelAccounting(null, claimed.pricing),
         },
       })
       return { status: 'CLAIMED', submission: claimed }
@@ -181,6 +197,7 @@ export class CourseExerciseExecutionRepository {
     expectedVersion: number,
     report: CourseExerciseReport,
     completedAt: Date,
+    accounting: ModelAccounting = buildModelAccounting(null, null),
   ): Promise<CourseExerciseWriteResult> {
     const parsedReport = courseExerciseReportSchema.parse(report)
     return this.database.$transaction(async (tx) => {
@@ -222,6 +239,8 @@ export class CourseExerciseExecutionRepository {
             errorCode: expired ? 'RUN_DEADLINE_EXCEEDED' : 'EXECUTION_CONTEXT_CHANGED',
             completedAt,
             executionVersion: { increment: 1 },
+            appVersion: this.appVersion,
+            modelAccounting: accounting,
           },
         })
         return { status: 'RECORDED', submissionStatus: 'FAILED' }
@@ -244,6 +263,8 @@ export class CourseExerciseExecutionRepository {
           completedAt,
           errorCode: null,
           executionVersion: { increment: 1 },
+          appVersion: this.appVersion,
+          modelAccounting: accounting,
         },
       })
       await tx.task.update({
@@ -275,6 +296,7 @@ export class CourseExerciseExecutionRepository {
     expectedVersion: number,
     errorCode: string,
     completedAt: Date,
+    accounting?: ModelAccounting,
   ): Promise<CourseExerciseWriteResult> {
     const updated = await this.database.courseExerciseSubmission.updateMany({
       where: { id: submissionId, status: 'RUNNING', executionVersion: expectedVersion },
@@ -283,6 +305,8 @@ export class CourseExerciseExecutionRepository {
         errorCode: errorCode.slice(0, 64),
         completedAt,
         executionVersion: { increment: 1 },
+        appVersion: this.appVersion,
+        ...(accounting ? { modelAccounting: accounting } : {}),
       },
     })
     if (updated.count === 1) return { status: 'RECORDED', submissionStatus: 'FAILED' }

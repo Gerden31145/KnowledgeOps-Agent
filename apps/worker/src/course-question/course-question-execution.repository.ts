@@ -7,6 +7,12 @@ import { courseSectionSchema, type CourseQuestionStatus } from '@knowledgeops/co
 import type { DatabaseClient } from '@knowledgeops/database'
 import { z } from 'zod'
 
+import {
+  buildModelAccounting,
+  readModelPricing,
+  type ModelAccounting,
+} from '../model-accounting.js'
+
 const courseContentSchema = z.object({ sections: z.array(courseSectionSchema) }).strict()
 
 export interface ClaimedCourseQuestion {
@@ -14,6 +20,7 @@ export interface ClaimedCourseQuestion {
   expectedVersion: number
   questionId: string
   request: CourseQuestionRequest
+  pricing: ReturnType<typeof readModelPricing>
 }
 
 export type ClaimCourseQuestionResult =
@@ -31,7 +38,10 @@ export type CourseQuestionWriteResult =
   | { status: 'SKIPPED'; questionStatus: CourseQuestionStatus }
 
 export class CourseQuestionExecutionRepository {
-  constructor(private readonly database: DatabaseClient) {}
+  constructor(
+    private readonly database: DatabaseClient,
+    private readonly appVersion = 'development',
+  ) {}
 
   async claimForExecution(
     questionId: string,
@@ -56,6 +66,7 @@ export class CourseQuestionExecutionRepository {
           modelCatalogId: true,
           modelProvider: true,
           modelName: true,
+          pricingSnapshot: true,
           courseVersion: {
             select: {
               content: true,
@@ -89,6 +100,7 @@ export class CourseQuestionExecutionRepository {
               errorCode: 'RUN_DEADLINE_EXCEEDED',
               completedAt: now,
               executionVersion: { increment: 1 },
+              appVersion: this.appVersion,
             },
           })
           return { status: 'FAILED' }
@@ -100,6 +112,7 @@ export class CourseQuestionExecutionRepository {
         }
       }
 
+      const pricing = readModelPricing(question.pricingSnapshot)
       let request: CourseQuestionRequest
       try {
         const content = courseContentSchema.parse(question.courseVersion.content)
@@ -143,6 +156,8 @@ export class CourseQuestionExecutionRepository {
             errorCode: 'COURSE_QUESTION_REQUEST_INVALID',
             completedAt: now,
             executionVersion: { increment: 1 },
+            appVersion: this.appVersion,
+            modelAccounting: buildModelAccounting(null, pricing),
           },
         })
         return { status: 'FAILED' }
@@ -157,6 +172,8 @@ export class CourseQuestionExecutionRepository {
           executionVersion: { increment: 1 },
           errorCode: null,
           completedAt: null,
+          appVersion: this.appVersion,
+          modelAccounting: buildModelAccounting(null, pricing),
         },
       })
       return {
@@ -166,6 +183,7 @@ export class CourseQuestionExecutionRepository {
           expectedVersion: question.executionVersion + 1,
           questionId: question.id,
           request,
+          pricing,
         },
       }
     })
@@ -176,6 +194,7 @@ export class CourseQuestionExecutionRepository {
     expectedVersion: number,
     answer: string,
     completedAt: Date,
+    accounting: ModelAccounting = buildModelAccounting(null, null),
   ): Promise<CourseQuestionWriteResult> {
     const updated = await this.database.courseQuestion.updateMany({
       where: {
@@ -190,6 +209,8 @@ export class CourseQuestionExecutionRepository {
         completedAt,
         errorCode: null,
         executionVersion: { increment: 1 },
+        appVersion: this.appVersion,
+        modelAccounting: accounting,
       },
     })
     if (updated.count === 1) return { status: 'RECORDED', questionStatus: 'SUCCEEDED' }
@@ -201,6 +222,7 @@ export class CourseQuestionExecutionRepository {
     expectedVersion: number,
     errorCode: string,
     completedAt: Date,
+    accounting?: ModelAccounting,
   ): Promise<CourseQuestionWriteResult> {
     const updated = await this.database.courseQuestion.updateMany({
       where: { id: questionId, status: 'RUNNING', executionVersion: expectedVersion },
@@ -209,6 +231,8 @@ export class CourseQuestionExecutionRepository {
         errorCode: errorCode.slice(0, 64),
         completedAt,
         executionVersion: { increment: 1 },
+        appVersion: this.appVersion,
+        ...(accounting ? { modelAccounting: accounting } : {}),
       },
     })
     if (updated.count === 1) return { status: 'RECORDED', questionStatus: 'FAILED' }

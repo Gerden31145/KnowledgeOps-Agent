@@ -151,6 +151,8 @@ PLAN_GENERATION_OUTPUT_METHOD=jsonMode
 
 2026-11-04 起计划模型目录支持可选 `reasoningEffort`（low/high/max），API 在新 Run 中保存 `model_reasoning_effort`，Worker 只读取该快照并传入模型请求；省略时不发送该字段，已有 Run 不补写新配置。[GLM-5.3 官方文档](https://docs.bigmodel.cn/cn/guide/models/text/glm-5.3)声明默认 `max` 且始终启用思考，本项目生产目录已显式使用 low。变更目录后重启 API，对新生成/关联重试生效；变更 Base URL 或输出模式后需重启 Worker。新增列要求先应用迁移再启动新代码，原有 180 秒 deadline 保持不变。笔记/回答的每 Run 费用预算不自动覆盖计划生成，单次诊断耗时也不作为平均性能指标。
 
+V03 起目录每项还可配置 `pricing`，包含 `currency`、`inputMicrounitsPerMillionTokens` 和 `outputMicrounitsPerMillionTokens`。计划、课程、答疑和练习分别在各自创建／重试时读取当时目录并冻结 `pricing_snapshot`，终态记录 `model_accounting` 与实际 Worker `app_version`；不会用较早的父 Run 价格计算较晚调用。缺少供应商用量时 `usage=null`，缺少价格时 `pricing=null`，对应 `costMicrounits=null` 且 `usageComplete=false`；未配置价格不会把已知 Token 删除，也不会把费用估成零。历史记录保持空值，不回填。
+
 ### 5.2 Outbox 与 BullMQ 本地链路
 
 08-09 的 Worker 同时承载两个独立角色：Outbox Dispatcher 周期性扫描 PostgreSQL，BullMQ Worker 从 Redis 消费计划生成 Job。它们当前部署在同一个 Node 进程以减少本地运维单元，但职责、类型和测试边界保持分离；后续可以独立部署 Dispatcher，而不改变 Outbox 或 Job 契约。

@@ -1,4 +1,4 @@
-import { modelCatalogIdSchema } from '@knowledgeops/contracts'
+import { modelCatalogIdSchema, modelPricingSchema } from '@knowledgeops/contracts'
 import { LOG_LEVELS } from '@knowledgeops/observability'
 import { isAbsolute } from 'node:path'
 import { z } from 'zod'
@@ -9,6 +9,7 @@ const configuredModelSchema = z
     label: z.string().trim().min(1).max(100).optional(),
     model: z.string().trim().min(1).max(160),
     reasoningEffort: z.enum(['low', 'high', 'max']).optional(),
+    pricing: modelPricingSchema.optional(),
   })
   .strict()
 

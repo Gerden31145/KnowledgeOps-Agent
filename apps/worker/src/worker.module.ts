@@ -45,8 +45,9 @@ export const PLAN_GENERATION_PORT = Symbol('PLAN_GENERATION_PORT')
 
 const planGenerationRunRepositoryProvider: Provider<PlanGenerationRunRepository> = {
   provide: PlanGenerationRunRepository,
-  inject: [DatabaseService],
-  useFactory: (database: DatabaseService) => new PlanGenerationRunRepository(database.client),
+  inject: [DatabaseService, WORKER_ENVIRONMENT],
+  useFactory: (database: DatabaseService, environment: WorkerEnvironment) =>
+    new PlanGenerationRunRepository(database.client, environment.APP_VERSION),
 }
 
 const planGenerationPortProvider: Provider<PlanGenerationPort> = {
@@ -148,15 +149,16 @@ const answerProcessorProvider: Provider<AnswerVerificationJobProcessor> = {
 
 const courseGenerationRunRepositoryProvider: Provider<CourseGenerationRunRepository> = {
   provide: CourseGenerationRunRepository,
-  inject: [DatabaseService],
-  useFactory: (database: DatabaseService) => new CourseGenerationRunRepository(database.client),
+  inject: [DatabaseService, WORKER_ENVIRONMENT],
+  useFactory: (database: DatabaseService, environment: WorkerEnvironment) =>
+    new CourseGenerationRunRepository(database.client, environment.APP_VERSION),
 }
 const courseGenerationJobProcessorProvider: Provider<CourseGenerationJobProcessor> = {
   provide: CourseGenerationJobProcessor,
   inject: [DatabaseService, WORKER_ENVIRONMENT],
   useFactory: (database: DatabaseService, environment: WorkerEnvironment) =>
     new CourseGenerationJobProcessor(
-      new CourseGenerationRunRepository(database.client),
+      new CourseGenerationRunRepository(database.client, environment.APP_VERSION),
       new LangChainCourseGenerator({
         structuredOutputMethod: environment.PLAN_GENERATION_OUTPUT_METHOD,
         ...(environment.OPENAI_API_KEY ? { apiKey: environment.OPENAI_API_KEY } : {}),
@@ -167,15 +169,16 @@ const courseGenerationJobProcessorProvider: Provider<CourseGenerationJobProcesso
 }
 const courseQuestionRepositoryProvider: Provider<CourseQuestionExecutionRepository> = {
   provide: CourseQuestionExecutionRepository,
-  inject: [DatabaseService],
-  useFactory: (database: DatabaseService) => new CourseQuestionExecutionRepository(database.client),
+  inject: [DatabaseService, WORKER_ENVIRONMENT],
+  useFactory: (database: DatabaseService, environment: WorkerEnvironment) =>
+    new CourseQuestionExecutionRepository(database.client, environment.APP_VERSION),
 }
 const courseQuestionProcessorProvider: Provider<CourseQuestionJobProcessor> = {
   provide: CourseQuestionJobProcessor,
   inject: [DatabaseService, WORKER_ENVIRONMENT],
   useFactory: (database: DatabaseService, environment: WorkerEnvironment) =>
     new CourseQuestionJobProcessor(
-      new CourseQuestionExecutionRepository(database.client),
+      new CourseQuestionExecutionRepository(database.client, environment.APP_VERSION),
       new LangChainCourseQuestionAnswering({
         structuredOutputMethod: environment.PLAN_GENERATION_OUTPUT_METHOD,
         ...(environment.OPENAI_API_KEY ? { apiKey: environment.OPENAI_API_KEY } : {}),

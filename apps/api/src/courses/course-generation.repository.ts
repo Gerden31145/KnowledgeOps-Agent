@@ -9,6 +9,8 @@ import {
 import { Prisma, type DatabaseClient } from '@knowledgeops/database'
 import { randomUUID } from 'node:crypto'
 
+import type { ApiEnvironment } from '../config/environment.js'
+import { readPlanGenerationModelPricing } from '../plan-generation/plan-generation-model-catalog.js'
 import {
   InvalidPlanLifecycleStateError,
   TaskNotFoundError,
@@ -20,6 +22,7 @@ export async function requestCourseGenerationForTask(
   now: Date,
   timeoutMs: number,
   retryOfRunId?: string,
+  models: ApiEnvironment['PLAN_GENERATION_MODELS_JSON'] = [],
 ): Promise<CourseGenerationAcceptedResponse> {
   const task = await tx.task.findUnique({
     where: { id: taskId },
@@ -88,6 +91,7 @@ export async function requestCourseGenerationForTask(
 
   const model = task.stage.plan.generationRun
   if (!model) throw new InvalidPlanLifecycleStateError('The plan has no frozen model configuration')
+  const pricing = readPlanGenerationModelPricing(models, model.modelCatalogId)
   const masteries = await tx.knowledgeMastery.findMany({
     where: {
       userId: task.stage.plan.goal.userId,
@@ -121,6 +125,7 @@ export async function requestCourseGenerationForTask(
       modelProvider: model.modelProvider,
       modelName: model.modelName,
       modelReasoningEffort: model.modelReasoningEffort,
+      ...(pricing ? { pricingSnapshot: pricing } : {}),
       promptVersion: COURSE_GENERATION_PROMPT_VERSION,
       outputSchemaVersion: COURSE_GENERATION_OUTPUT_SCHEMA_VERSION,
       profileSnapshot,
@@ -152,6 +157,7 @@ export class CourseGenerationRepository {
     private readonly database: DatabaseClient,
     private readonly timeoutMs: number,
     private readonly clock: () => Date = () => new Date(),
+    private readonly models: ApiEnvironment['PLAN_GENERATION_MODELS_JSON'] = [],
   ) {}
 
   async request(
@@ -166,7 +172,14 @@ export class CourseGenerationRepository {
         select: { id: true },
       })
       if (!owned) throw new TaskNotFoundError()
-      return requestCourseGenerationForTask(tx, taskId, this.clock(), this.timeoutMs, retryOfRunId)
+      return requestCourseGenerationForTask(
+        tx,
+        taskId,
+        this.clock(),
+        this.timeoutMs,
+        retryOfRunId,
+        this.models,
+      )
     })
   }
 }

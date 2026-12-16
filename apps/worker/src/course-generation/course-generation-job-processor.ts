@@ -11,6 +11,7 @@ import {
   type PlanGenerationRunState,
 } from '@knowledgeops/contracts'
 
+import { buildModelAccounting, readModelUsageFromError } from '../model-accounting.js'
 import { CourseGenerationRunRepository } from './course-generation-run.repository.js'
 import { FinalizeCourseGenerationRun } from './finalize-course-generation-run.js'
 
@@ -47,9 +48,14 @@ export class CourseGenerationJobProcessor {
       Math.max(1, claimed.run.deadlineAt.getTime() - this.clock().getTime()),
     )
     const combined = signal ? AbortSignal.any([timeout, signal]) : timeout
+    let usage: Parameters<typeof buildModelAccounting>[0] = null
+    const pricing = claimed.run.request.model.pricing ?? null
     try {
       const candidate = await generateCourseCandidate(this.generator, claimed.run.request, {
         signal: combined,
+        onUsage: (value) => {
+          usage = value
+        },
       })
       const finishedAt = this.clock()
       if (finishedAt >= claimed.run.deadlineAt) throw new CourseGenerationDeadlineError()
@@ -58,6 +64,7 @@ export class CourseGenerationJobProcessor {
         expectedRunVersion: claimed.run.expectedVersion,
         finishedAt,
         generationRunId: claimed.run.generationRunId,
+        accounting: buildModelAccounting(usage, pricing),
       })
       if (finalized.status === 'FINALIZED')
         return {
@@ -93,6 +100,8 @@ export class CourseGenerationJobProcessor {
         claimed.run.expectedVersion,
         { ...failure, status: timedOut ? 'TIMED_OUT' : 'FAILED' },
         this.clock(),
+        false,
+        buildModelAccounting(usage ?? readModelUsageFromError(error), pricing),
       )
       if (recorded.status === 'SKIPPED')
         return {

@@ -6,6 +6,8 @@ import {
 } from '@knowledgeops/contracts'
 import { z } from 'zod'
 
+import { unwrapModelCallResponse, type ModelUsage } from '../models/model-usage.js'
+
 export {
   COURSE_GENERATION_OUTPUT_SCHEMA_VERSION,
   COURSE_GENERATION_PROMPT_VERSION,
@@ -48,6 +50,7 @@ export const courseGenerationRequestSchema = z
 
 export interface CourseGenerationOptions {
   signal?: AbortSignal
+  onUsage?: (usage: ModelUsage | null) => void
 }
 
 export interface CourseGenerationPort {
@@ -73,8 +76,9 @@ export async function generateCourseCandidate(
   const parsedRequest = courseGenerationRequestSchema.safeParse(request)
   if (!parsedRequest.success) throw new InvalidCourseGenerationRequestError()
 
-  const candidate = await port.generate(parsedRequest.data, options)
-  const parsedCandidate = courseLearningPackageSchema.safeParse(candidate)
+  const response = unwrapModelCallResponse(await port.generate(parsedRequest.data, options))
+  options?.onUsage?.(response.usage)
+  const parsedCandidate = courseLearningPackageSchema.safeParse(response.candidate)
   if (!parsedCandidate.success) throw new InvalidCourseGenerationOutputError()
 
   const knowledgePointIds = new Set(

@@ -5,6 +5,11 @@ import {
   type LangChainChatModelConfiguration,
   type LangChainChatModelFactory,
 } from '../models/chat-model.js'
+import {
+  readLangChainModelUsage,
+  type ModelCallResponse,
+  type ModelUsage,
+} from '../models/model-usage.js'
 export type {
   LangChainChatModelConfiguration,
   LangChainChatModelFactory,
@@ -38,13 +43,15 @@ export type PlanGenerationModelErrorCode = (typeof PLAN_GENERATION_MODEL_ERROR_C
 
 export class PlanGenerationModelError extends Error {
   override readonly name = 'PlanGenerationModelError'
+  readonly usage: ModelUsage | null
 
   constructor(
     readonly code: PlanGenerationModelErrorCode,
     message: string,
-    options?: ErrorOptions,
+    options?: ErrorOptions & { usage?: ModelUsage | null },
   ) {
     super(message, options)
+    this.usage = options?.usage ?? null
   }
 }
 
@@ -57,7 +64,7 @@ export class LangChainPlanGenerator implements PlanGenerationPort {
   async generate(
     request: PlanGenerationRequest,
     options?: PlanGenerationOptions,
-  ): Promise<PlanGenerationOutput> {
+  ): Promise<ModelCallResponse<PlanGenerationOutput>> {
     const apiKey = this.readSupportedApiKey(request)
 
     const chatModel = this.createChatModel({
@@ -94,10 +101,12 @@ export class LangChainPlanGenerator implements PlanGenerationPort {
         options?.signal ? { signal: options.signal } : undefined,
       )
 
+      const usage = readLangChainModelUsage(response.raw)
       if (response.parsed === null) {
         throw new PlanGenerationModelError(
           'MODEL_OUTPUT_INVALID',
           'The model returned output that could not be parsed by the plan schema',
+          { usage },
         )
       }
 
@@ -107,11 +116,11 @@ export class LangChainPlanGenerator implements PlanGenerationPort {
         throw new PlanGenerationModelError(
           'MODEL_OUTPUT_INVALID',
           'The model returned output that failed domain validation',
-          { cause: parsed.error },
+          { cause: parsed.error, usage },
         )
       }
 
-      return parsed.data
+      return { candidate: parsed.data, usage }
     } catch (error: unknown) {
       if (error instanceof PlanGenerationModelError) {
         throw error

@@ -1,4 +1,11 @@
 export {
+  modelUsageSchema,
+  readLangChainModelUsage,
+  unwrapModelCallResponse,
+  type ModelCallResponse,
+  type ModelUsage,
+} from './models/model-usage.js'
+export {
   PLAN_GENERATION_LIMITS,
   PLAN_GENERATION_OUTPUT_SCHEMA_VERSION,
   PLAN_GENERATION_PROMPT_VERSION,

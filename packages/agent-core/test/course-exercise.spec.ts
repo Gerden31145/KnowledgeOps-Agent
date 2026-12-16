@@ -181,7 +181,11 @@ describe('course exercise mixed acceptance', () => {
   it('parses a JSON text response when the SDK did not produce a structured object', async () => {
     const invoke = vi.fn(async () => ({
       parsed: null,
-      raw: { content: JSON.stringify(passed), response_metadata: { finish_reason: 'stop' } },
+      raw: {
+        content: JSON.stringify(passed),
+        response_metadata: { finish_reason: 'stop' },
+        usage_metadata: { input_tokens: 7, output_tokens: 11, total_tokens: 18 },
+      },
     }))
     const factory = vi.fn(() => ({
       withStructuredOutput: () => ({ invoke }),
@@ -204,6 +208,9 @@ describe('course exercise mixed acceptance', () => {
 
     await expect(
       new LangChainCourseExerciseVerifier({ apiKey: 'fixture-key' }, factory).verify(request),
-    ).resolves.toEqual(passed)
+    ).resolves.toEqual({
+      candidate: passed,
+      usage: { inputTokens: 7, outputTokens: 11, totalTokens: 18 },
+    })
   })
 })

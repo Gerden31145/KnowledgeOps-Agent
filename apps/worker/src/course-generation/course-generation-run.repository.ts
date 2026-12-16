@@ -8,6 +8,12 @@ import {
 } from '@knowledgeops/contracts'
 import { Prisma, type DatabaseClient } from '@knowledgeops/database'
 
+import {
+  buildModelAccounting,
+  readModelPricing,
+  type ModelAccounting,
+} from '../model-accounting.js'
+
 export interface ClaimedCourseGenerationRun {
   deadlineAt: Date
   expectedVersion: number
@@ -32,7 +38,10 @@ export interface CourseGenerationRunFailure {
 }
 
 export class CourseGenerationRunRepository {
-  constructor(private readonly database: DatabaseClient) {}
+  constructor(
+    private readonly database: DatabaseClient,
+    private readonly appVersion = 'development',
+  ) {}
 
   async claimForExecution(
     generationRunId: string,
@@ -50,6 +59,7 @@ export class CourseGenerationRunRepository {
         modelProvider: true,
         modelName: true,
         modelReasoningEffort: true,
+        pricingSnapshot: true,
         promptVersion: true,
         outputSchemaVersion: true,
         profileSnapshot: true,
@@ -112,6 +122,9 @@ export class CourseGenerationRunRepository {
           provider: run.modelProvider,
           modelName: run.modelName,
           ...(run.modelReasoningEffort ? { reasoningEffort: run.modelReasoningEffort } : {}),
+          ...(readModelPricing(run.pricingSnapshot)
+            ? { pricing: readModelPricing(run.pricingSnapshot)! }
+            : {}),
           promptVersion: run.promptVersion,
           outputSchemaVersion: run.outputSchemaVersion,
         },
@@ -197,6 +210,7 @@ export class CourseGenerationRunRepository {
     failure: CourseGenerationRunFailure,
     finishedAt: Date,
     allowQueued = false,
+    accounting: ModelAccounting = buildModelAccounting(null, null),
   ): Promise<{ status: 'RECORDED' | 'SKIPPED'; runStatus: PlanGenerationRunState }> {
     const result = await this.database.$transaction(async (tx) => {
       const updated = await tx.courseGenerationRun.updateMany({
@@ -211,6 +225,8 @@ export class CourseGenerationRunRepository {
           errorMessage: failure.message.slice(0, 500),
           finishedAt,
           version: { increment: 1 },
+          appVersion: this.appVersion,
+          modelAccounting: accounting,
         },
       })
       if (updated.count === 1) {

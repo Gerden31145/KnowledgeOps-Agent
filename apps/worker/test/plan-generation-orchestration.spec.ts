@@ -152,6 +152,7 @@ describe('PlanGenerationJobProcessor orchestration', () => {
     })
     expect(dependencies.spies.dependencyGuard).toHaveBeenCalledWith(candidate)
     expect(dependencies.spies.execute).toHaveBeenCalledWith({
+      accounting: expect.objectContaining({ usageComplete: false }),
       candidate,
       expectedRunVersion: 1,
       finishedAt: expect.any(Date),
@@ -187,6 +188,7 @@ describe('PlanGenerationJobProcessor orchestration', () => {
         status: 'FAILED',
       },
       expect.any(Date),
+      expect.objectContaining({ usageComplete: false }),
     )
     expect(dependencies.spies.execute).not.toHaveBeenCalled()
   })
@@ -235,6 +237,7 @@ describe('PlanGenerationJobProcessor orchestration', () => {
       1,
       expect.objectContaining({ code: 'MODEL_OUTPUT_INVALID', status: 'FAILED' }),
       expect.any(Date),
+      expect.objectContaining({ usageComplete: false }),
     )
     expect(dependencies.spies.execute).not.toHaveBeenCalled()
   })

@@ -120,14 +120,16 @@ describe('LangChainPlanGenerator', () => {
 
   it('uses LangChain structured output without leaking its types through the business port', async () => {
     const { factory, invoke, withStructuredOutput } = createModelFactory({
-      raw: {},
+      raw: { usage_metadata: { input_tokens: 13, output_tokens: 17, total_tokens: 30 } },
       parsed: validPlanGenerationOutput,
     })
     const generator = new LangChainPlanGenerator({ apiKey: 'server-secret' }, factory)
+    const onUsage = vi.fn()
 
-    await expect(generatePlanCandidate(generator, validPlanGenerationRequest)).resolves.toEqual(
-      validPlanGenerationOutput,
-    )
+    await expect(
+      generatePlanCandidate(generator, validPlanGenerationRequest, { onUsage }),
+    ).resolves.toEqual(validPlanGenerationOutput)
+    expect(onUsage).toHaveBeenCalledWith({ inputTokens: 13, outputTokens: 17, totalTokens: 30 })
 
     expect(factory).toHaveBeenCalledWith({
       apiKey: 'server-secret',

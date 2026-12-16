@@ -1,4 +1,7 @@
-import { courseFollowUpEvaluationSchema } from '@knowledgeops/contracts'
+import {
+  courseFollowUpEvaluationSchema,
+  type CourseFollowUpEvaluation,
+} from '@knowledgeops/contracts'
 import { HumanMessage, SystemMessage } from '@langchain/core/messages'
 import { z } from 'zod'
 
@@ -7,6 +10,11 @@ import {
   type LangChainChatModelConfiguration,
   type LangChainChatModelFactory,
 } from '../models/chat-model.js'
+import {
+  readLangChainModelUsage,
+  type ModelCallResponse,
+  type ModelUsage,
+} from '../models/model-usage.js'
 import {
   COURSE_EXERCISE_PROMPT_VERSION,
   courseFollowUpVerificationRequestSchema,
@@ -28,6 +36,7 @@ export interface CourseExerciseModelOutputMetadata {
 
 export class CourseExerciseModelError extends Error {
   readonly outputMetadata: CourseExerciseModelOutputMetadata | null
+  readonly usage: ModelUsage | null
 
   constructor(
     readonly code:
@@ -37,11 +46,15 @@ export class CourseExerciseModelError extends Error {
       | 'MODEL_OUTPUT_TRUNCATED'
       | 'MODEL_ABORTED',
     message: string,
-    options?: ErrorOptions & { outputMetadata?: CourseExerciseModelOutputMetadata },
+    options?: ErrorOptions & {
+      outputMetadata?: CourseExerciseModelOutputMetadata
+      usage?: ModelUsage | null
+    },
   ) {
     super(message, options)
     this.name = 'CourseExerciseModelError'
     this.outputMetadata = options?.outputMetadata ?? null
+    this.usage = options?.usage ?? null
   }
 }
 
@@ -54,7 +67,7 @@ export class LangChainCourseExerciseVerifier implements CourseExerciseVerificati
   async verify(
     request: CourseFollowUpVerificationRequest,
     options?: CourseExerciseVerificationOptions,
-  ) {
+  ): Promise<ModelCallResponse<CourseFollowUpEvaluation>> {
     const checked = courseFollowUpVerificationRequestSchema.safeParse(request)
     if (!checked.success)
       throw new CourseExerciseModelError('MODEL_CONFIGURATION_ERROR', 'Invalid exercise request')
@@ -99,6 +112,7 @@ export class LangChainCourseExerciseVerifier implements CourseExerciseVerificati
         ],
         options?.signal ? { signal: options.signal } : undefined,
       )
+      const usage = readLangChainModelUsage(response.raw)
       const truncated = z
         .object({ response_metadata: z.object({ finish_reason: z.literal('length') }) })
         .safeParse(response.raw)
@@ -106,6 +120,7 @@ export class LangChainCourseExerciseVerifier implements CourseExerciseVerificati
         throw new CourseExerciseModelError(
           'MODEL_OUTPUT_TRUNCATED',
           'Exercise evaluation exceeded the output token limit',
+          { usage },
         )
       return parseCourseExerciseEvaluation(response)
     } catch (error: unknown) {
@@ -126,6 +141,7 @@ export class LangChainCourseExerciseVerifier implements CourseExerciseVerificati
 }
 
 function parseCourseExerciseEvaluation(response: { parsed: unknown; raw: unknown }) {
+  const usage = readLangChainModelUsage(response.raw)
   const outputMetadata = readOutputMetadata(response)
   const rawContent = z.object({ content: z.string() }).safeParse(response.raw)
   const serialized =
@@ -142,6 +158,7 @@ function parseCourseExerciseEvaluation(response: { parsed: unknown; raw: unknown
       throw new CourseExerciseModelError('MODEL_OUTPUT_INVALID', 'Invalid exercise evaluation', {
         cause: error,
         outputMetadata,
+        usage,
       })
     }
   }
@@ -150,8 +167,9 @@ function parseCourseExerciseEvaluation(response: { parsed: unknown; raw: unknown
     throw new CourseExerciseModelError('MODEL_OUTPUT_INVALID', 'Invalid exercise evaluation', {
       cause: evaluation.error,
       outputMetadata,
+      usage,
     })
-  return evaluation.data
+  return { candidate: evaluation.data, usage }
 }
 
 function readOutputMetadata(response: {

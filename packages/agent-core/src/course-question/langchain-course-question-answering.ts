@@ -7,6 +7,11 @@ import {
   type LangChainChatModelFactory,
 } from '../models/chat-model.js'
 import {
+  readLangChainModelUsage,
+  type ModelCallResponse,
+  type ModelUsage,
+} from '../models/model-usage.js'
+import {
   COURSE_QUESTION_POLICIES,
   COURSE_QUESTION_PROMPT_VERSION,
   courseQuestionAnswerSchema,
@@ -37,6 +42,7 @@ export interface CourseQuestionModelDiagnostic {
 
 export class CourseQuestionModelError extends Error {
   readonly diagnostic: CourseQuestionModelDiagnostic | null
+  readonly usage: ModelUsage | null
 
   constructor(
     readonly code:
@@ -45,11 +51,15 @@ export class CourseQuestionModelError extends Error {
       | 'MODEL_OUTPUT_INVALID'
       | 'MODEL_ABORTED',
     message: string,
-    options?: ErrorOptions & { diagnostic?: CourseQuestionModelDiagnostic },
+    options?: ErrorOptions & {
+      diagnostic?: CourseQuestionModelDiagnostic
+      usage?: ModelUsage | null
+    },
   ) {
     super(message, options)
     this.name = 'CourseQuestionModelError'
     this.diagnostic = options?.diagnostic ?? null
+    this.usage = options?.usage ?? null
   }
 }
 
@@ -62,7 +72,7 @@ export class LangChainCourseQuestionAnswering implements CourseQuestionPort {
   async answer(
     request: CourseQuestionRequest,
     options?: CourseQuestionOptions,
-  ): Promise<CourseQuestionAnswer> {
+  ): Promise<ModelCallResponse<CourseQuestionAnswer>> {
     const apiKey = this.readSupportedApiKey(request)
     const policy = COURSE_QUESTION_POLICIES[request.depth]
     const chatModel = this.createChatModel({
@@ -146,6 +156,7 @@ export class LangChainCourseQuestionAnswering implements CourseQuestionPort {
 }
 
 function parseCourseQuestionAnswer(response: { parsed: unknown; raw?: unknown }) {
+  const usage = readLangChainModelUsage(response.raw)
   const rawContent = z.object({ content: z.string() }).safeParse(response.raw)
   const serialized =
     typeof response.parsed === 'string'
@@ -161,7 +172,7 @@ function parseCourseQuestionAnswer(response: { parsed: unknown; raw?: unknown })
       throw new CourseQuestionModelError(
         'MODEL_OUTPUT_INVALID',
         'The model returned an invalid course answer',
-        { cause: error, diagnostic: readDiagnostic(response, 'JSON_PARSE') },
+        { cause: error, diagnostic: readDiagnostic(response, 'JSON_PARSE'), usage },
       )
     }
   }
@@ -173,9 +184,10 @@ function parseCourseQuestionAnswer(response: { parsed: unknown; raw?: unknown })
       {
         cause: answer.error,
         diagnostic: readDiagnostic(response, 'SCHEMA_VALIDATION', answer.error),
+        usage,
       },
     )
-  return answer.data
+  return { candidate: answer.data, usage }
 }
 
 function readDiagnostic(

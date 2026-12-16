@@ -2,6 +2,7 @@ import type { CourseGenerationOutput } from '@knowledgeops/agent-core'
 import type { PlanGenerationRunState } from '@knowledgeops/contracts'
 import { recordProductEvent, type DatabaseClient } from '@knowledgeops/database'
 
+import { buildModelAccounting, type ModelAccounting } from '../model-accounting.js'
 import { json } from './course-generation-run.repository.js'
 
 export interface FinalizeCourseGenerationRunCommand {
@@ -9,6 +10,7 @@ export interface FinalizeCourseGenerationRunCommand {
   expectedRunVersion: number
   finishedAt: Date
   generationRunId: string
+  accounting?: ModelAccounting
 }
 
 export type FinalizeCourseGenerationRunResult =
@@ -73,6 +75,8 @@ export class FinalizeCourseGenerationRun {
           errorCode: null,
           errorMessage: null,
           finishedAt: command.finishedAt,
+          appVersion: this.appVersion,
+          modelAccounting: command.accounting ?? buildModelAccounting(null, null),
           course: { update: { status: 'READY' } },
         },
       })

@@ -110,6 +110,7 @@ export class PlanGenerationRepository {
             modelProvider: command.model.provider,
             modelName: command.model.modelName,
             modelReasoningEffort: command.model.reasoningEffort ?? null,
+            ...(command.model.pricing ? { pricingSnapshot: command.model.pricing } : {}),
             promptVersion: command.model.promptVersion,
             outputSchemaVersion: command.model.outputSchemaVersion,
             queuedAt: command.queuedAt,

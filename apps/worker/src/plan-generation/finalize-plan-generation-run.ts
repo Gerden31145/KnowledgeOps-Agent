@@ -1,6 +1,7 @@
 import type { PlanGenerationOutput } from '@knowledgeops/agent-core'
 import type { PlanGenerationRunState } from '@knowledgeops/contracts'
 import { recordProductEvent, type DatabaseClient } from '@knowledgeops/database'
+import { buildModelAccounting, type ModelAccounting } from '../model-accounting.js'
 import { ensureRequiredFollowUpCriterion } from '../verification/ensure-required-follow-up-criterion.js'
 
 export interface FinalizePlanGenerationRunCommand {
@@ -9,6 +10,7 @@ export interface FinalizePlanGenerationRunCommand {
   finishedAt: Date
   generationRunId: string
   goalId: string
+  accounting?: ModelAccounting
 }
 
 type generationRunQuery = {
@@ -224,6 +226,8 @@ export class FinalizePlanGenerationRun implements PlanGenerationSuccessFinalizer
             errorCode: null,
             errorMessage: null,
             finishedAt: command.finishedAt,
+            appVersion: this.appVersion,
+            modelAccounting: command.accounting ?? buildModelAccounting(null, null),
           },
           where: {
             id: command.generationRunId,

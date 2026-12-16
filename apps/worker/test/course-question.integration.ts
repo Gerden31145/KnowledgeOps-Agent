@@ -1,4 +1,8 @@
-import { buildCourseExerciseReport, type CourseQuestionRequest } from '@knowledgeops/agent-core'
+import {
+  buildCourseExerciseReport,
+  CourseQuestionModelError,
+  type CourseQuestionRequest,
+} from '@knowledgeops/agent-core'
 import { createDatabaseClient } from '@knowledgeops/database'
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -14,6 +18,17 @@ import { CourseQuestionJobProcessor } from '../src/course-question/course-questi
 const databaseUrl = process.env.DATABASE_URL
 if (!databaseUrl) throw new Error('DATABASE_URL is required for the M7 integration test')
 const database = createDatabaseClient(databaseUrl)
+const CURRENT_MODELS = [
+  {
+    id: 'fixture',
+    model: 'fixture-model',
+    pricing: {
+      currency: 'CNY' as const,
+      inputMicrounitsPerMillionTokens: 1_000_000,
+      outputMicrounitsPerMillionTokens: 2_000_000,
+    },
+  },
+]
 
 async function createReadyCourse() {
   const userId = randomUUID()
@@ -93,6 +108,11 @@ async function createReadyCourse() {
       modelCatalogId: 'fixture',
       modelProvider: 'openai',
       modelName: 'fixture-model',
+      pricingSnapshot: {
+        currency: 'CNY',
+        inputMicrounitsPerMillionTokens: 8_000_000,
+        outputMicrounitsPerMillionTokens: 16_000_000,
+      },
       promptVersion: 'course-generation-v1',
       outputSchemaVersion: 'course-generation-output-v1',
       deadlineAt: now,
@@ -124,7 +144,12 @@ function input(requestId = randomUUID()) {
 function processor(answer: (request: CourseQuestionRequest) => Promise<unknown>) {
   return new CourseQuestionJobProcessor(
     new CourseQuestionExecutionRepository(database),
-    { answer },
+    {
+      answer: async (request) => ({
+        candidate: await answer(request),
+        usage: { inputTokens: 10, outputTokens: 20, totalTokens: 30 },
+      }),
+    },
     60_000,
   )
 }
@@ -151,9 +176,12 @@ function exerciseProcessor(outcome: 'PASSED' | 'FAILED' | 'INSUFFICIENT_EVIDENCE
     new CourseExerciseExecutionRepository(database),
     {
       verify: async () => ({
-        outcome,
-        rationale: outcome === 'PASSED' ? '理解准确。' : '解释不完整。',
-        suggestions: outcome === 'PASSED' ? [] : ['补充微任务与渲染的顺序。'],
+        candidate: {
+          outcome,
+          rationale: outcome === 'PASSED' ? '理解准确。' : '解释不完整。',
+          suggestions: outcome === 'PASSED' ? [] : ['补充微任务与渲染的顺序。'],
+        },
+        usage: { inputTokens: 40, outputTokens: 60, totalTokens: 100 },
       }),
     },
     60_000,
@@ -184,7 +212,11 @@ describe('M7 queued course question execution', () => {
   it('claims the persisted question, saves the answer, and skips terminal replay', async () => {
     const { userId, taskId } = await createReadyCourse()
     try {
-      const accepted = await new CourseQuestionService(database).ask(userId, taskId, input())
+      const accepted = await new CourseQuestionService(
+        database,
+        () => new Date(),
+        CURRENT_MODELS,
+      ).ask(userId, taskId, input())
       const contexts: CourseQuestionRequest[] = []
       const answer = vi.fn(async (request: CourseQuestionRequest) => {
         contexts.push(request)
@@ -202,7 +234,17 @@ describe('M7 queued course question execution', () => {
       const saved = await database.courseQuestion.findUniqueOrThrow({
         where: { id: accepted.id },
       })
-      expect(saved).toMatchObject({ status: 'SUCCEEDED', executionVersion: 2 })
+      expect(saved).toMatchObject({
+        status: 'SUCCEEDED',
+        executionVersion: 2,
+        appVersion: 'development',
+        modelAccounting: {
+          usage: { inputTokens: 10, outputTokens: 20, totalTokens: 30 },
+          costMicrounits: 50,
+          usageComplete: true,
+          warnings: [],
+        },
+      })
       expect(contexts[0]?.history).toEqual([])
       expect(JSON.stringify(contexts[0])).not.toContain('correctOptionId')
       expect(JSON.stringify(contexts[0])).not.toContain('rubric')
@@ -219,7 +261,11 @@ describe('M7 queued course question execution', () => {
         where: { id: taskId },
         select: { state: true, version: true, course: { select: { status: true } } },
       })
-      const accepted = await new CourseQuestionService(database).ask(userId, taskId, input())
+      const accepted = await new CourseQuestionService(
+        database,
+        () => new Date(),
+        CURRENT_MODELS,
+      ).ask(userId, taskId, input())
       const answer = vi.fn(async () => Promise.reject(new Error('upstream secret must not leak')))
       await expect(processor(answer).process({ questionId: accepted.id })).resolves.toMatchObject({
         status: 'FAILED',
@@ -232,7 +278,53 @@ describe('M7 queued course question execution', () => {
       ).toEqual(before)
       expect(
         await database.courseQuestion.findUniqueOrThrow({ where: { id: accepted.id } }),
-      ).toMatchObject({ status: 'FAILED', errorCode: 'MODEL_UNAVAILABLE', answer: null })
+      ).toMatchObject({
+        status: 'FAILED',
+        errorCode: 'MODEL_UNAVAILABLE',
+        answer: null,
+        appVersion: 'development',
+        modelAccounting: {
+          usage: null,
+          pricing: { currency: 'CNY' },
+          costMicrounits: null,
+          usageComplete: false,
+          warnings: ['MODEL_USAGE_UNKNOWN'],
+        },
+      })
+    } finally {
+      await cleanup(userId)
+    }
+  })
+
+  it('preserves supplier usage when model output validation fails', async () => {
+    const { userId, taskId } = await createReadyCourse()
+    try {
+      const accepted = await new CourseQuestionService(
+        database,
+        () => new Date(),
+        CURRENT_MODELS,
+      ).ask(userId, taskId, input())
+      const answer = vi.fn(async () => {
+        throw new CourseQuestionModelError('MODEL_OUTPUT_INVALID', 'invalid output', {
+          usage: { inputTokens: 10, outputTokens: 20, totalTokens: 30 },
+        })
+      })
+      await expect(processor(answer).process({ questionId: accepted.id })).resolves.toMatchObject({
+        status: 'FAILED',
+      })
+      expect(
+        await database.courseQuestion.findUniqueOrThrow({ where: { id: accepted.id } }),
+      ).toMatchObject({
+        status: 'FAILED',
+        errorCode: 'MODEL_OUTPUT_INVALID',
+        appVersion: 'development',
+        modelAccounting: {
+          usage: { inputTokens: 10, outputTokens: 20, totalTokens: 30 },
+          costMicrounits: 50,
+          usageComplete: true,
+          warnings: [],
+        },
+      })
     } finally {
       await cleanup(userId)
     }
@@ -241,7 +333,11 @@ describe('M7 queued course question execution', () => {
   it('expires an interrupted execution and rejects its late answer by version and deadline', async () => {
     const { userId, taskId } = await createReadyCourse()
     try {
-      const accepted = await new CourseQuestionService(database).ask(userId, taskId, input())
+      const accepted = await new CourseQuestionService(
+        database,
+        () => new Date(),
+        CURRENT_MODELS,
+      ).ask(userId, taskId, input())
       const repository = new CourseQuestionExecutionRepository(database)
       const now = new Date()
       const claimed = await repository.claimForExecution(accepted.id, now, 1_000)
@@ -287,11 +383,12 @@ describe('M7 queued course question execution', () => {
           prerequisites: { create: { prerequisiteTaskId: taskId } },
         },
       })
-      const accepted = await new CourseExerciseService(database).submit(
-        userId,
-        taskId,
-        exerciseInput(),
-      )
+      const accepted = await new CourseExerciseService(
+        database,
+        () => new Date(),
+        'development',
+        CURRENT_MODELS,
+      ).submit(userId, taskId, exerciseInput())
       await expect(
         exerciseProcessor().process({ submissionId: accepted.id }),
       ).resolves.toMatchObject({ status: 'SUCCEEDED' })
@@ -307,7 +404,14 @@ describe('M7 queued course question execution', () => {
         await database.courseExerciseSubmission.findUniqueOrThrow({ where: { id: accepted.id } }),
       ).toMatchObject({
         status: 'SUCCEEDED',
+        appVersion: 'development',
         report: { passed: true, correctCount: 4 },
+        modelAccounting: {
+          usage: { inputTokens: 40, outputTokens: 60, totalTokens: 100 },
+          costMicrounits: 160,
+          usageComplete: true,
+          warnings: [],
+        },
       })
       expect(await database.task.findUniqueOrThrow({ where: { id: taskId } })).toMatchObject({
         state: 'PASSED',
@@ -325,12 +429,25 @@ describe('M7 queued course question execution', () => {
   it('keeps a failed business report in progress and accepts a corrected resubmission', async () => {
     const { userId, taskId } = await createReadyCourse()
     try {
-      const exercises = new CourseExerciseService(database)
+      const exercises = new CourseExerciseService(
+        database,
+        () => new Date(),
+        'development',
+        CURRENT_MODELS,
+      )
       const first = await exercises.submit(userId, taskId, exerciseInput(0, 2))
       await exerciseProcessor().process({ submissionId: first.id })
       expect(
         await database.courseExerciseSubmission.findUniqueOrThrow({ where: { id: first.id } }),
-      ).toMatchObject({ status: 'SUCCEEDED', report: { passed: false, correctCount: 2 } })
+      ).toMatchObject({
+        status: 'SUCCEEDED',
+        report: { passed: false, correctCount: 2 },
+        modelAccounting: {
+          usage: { inputTokens: 40, outputTokens: 60, totalTokens: 100 },
+          costMicrounits: 160,
+          usageComplete: true,
+        },
+      })
       expect(await database.task.findUniqueOrThrow({ where: { id: taskId } })).toMatchObject({
         state: 'IN_PROGRESS',
         version: 1,
@@ -381,11 +498,12 @@ describe('M7 queued course question execution', () => {
   it('rejects finalization when the task version changed during model execution', async () => {
     const { userId, taskId } = await createReadyCourse()
     try {
-      const accepted = await new CourseExerciseService(database).submit(
-        userId,
-        taskId,
-        exerciseInput(),
-      )
+      const accepted = await new CourseExerciseService(
+        database,
+        () => new Date(),
+        'development',
+        CURRENT_MODELS,
+      ).submit(userId, taskId, exerciseInput())
       const repository = new CourseExerciseExecutionRepository(database)
       const claimed = await repository.claimForExecution(accepted.id, new Date(), 60_000)
       if (claimed.status !== 'CLAIMED') throw new Error('Expected a claimed submission')
@@ -437,11 +555,12 @@ describe('M7 queued course question execution', () => {
           prerequisites: { create: { prerequisiteTaskId: taskId } },
         },
       })
-      const accepted = await new CourseExerciseService(database).submit(
-        userId,
-        taskId,
-        exerciseInput(),
-      )
+      const accepted = await new CourseExerciseService(
+        database,
+        () => new Date(),
+        'development',
+        CURRENT_MODELS,
+      ).submit(userId, taskId, exerciseInput())
       const repository = new CourseExerciseExecutionRepository(database)
       const claimed = await repository.claimForExecution(accepted.id, new Date(), 60_000)
       if (claimed.status !== 'CLAIMED') throw new Error('Expected a claimed submission')
@@ -486,7 +605,12 @@ describe('M7 queued course question execution', () => {
     const { userId, taskId } = await createReadyCourse()
     try {
       await database.knowledgePoint.deleteMany({ where: { plan: { goal: { userId } } } })
-      const exercises = new CourseExerciseService(database)
+      const exercises = new CourseExerciseService(
+        database,
+        () => new Date(),
+        'development',
+        CURRENT_MODELS,
+      )
       const accepted = await exercises.submit(userId, taskId, exerciseInput())
       await exerciseProcessor().process({ submissionId: accepted.id })
 

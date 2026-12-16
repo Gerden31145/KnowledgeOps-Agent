@@ -6,6 +6,12 @@ import {
 } from '@knowledgeops/contracts'
 import { Prisma, type DatabaseClient } from '@knowledgeops/database'
 
+import {
+  buildModelAccounting,
+  readModelPricing,
+  type ModelAccounting,
+} from '../model-accounting.js'
+
 const DEADLINE_ERROR_CODE = 'RUN_DEADLINE_EXCEEDED'
 const DEADLINE_ERROR_MESSAGE = 'Plan generation exceeded its persisted deadline'
 
@@ -48,7 +54,10 @@ interface TimedOutRunRow {
 }
 
 export class PlanGenerationRunRepository {
-  constructor(private readonly database: DatabaseClient) {}
+  constructor(
+    private readonly database: DatabaseClient,
+    private readonly appVersion = 'development',
+  ) {}
 
   async claimForExecution(
     generationRunId: string,
@@ -67,6 +76,7 @@ export class PlanGenerationRunRepository {
         modelProvider: true,
         modelName: true,
         modelReasoningEffort: true,
+        pricingSnapshot: true,
         promptVersion: true,
         outputSchemaVersion: true,
         plan: { select: { id: true } },
@@ -112,6 +122,8 @@ export class PlanGenerationRunRepository {
           errorMessage: DEADLINE_ERROR_MESSAGE,
           finishedAt: now,
           version: { increment: 1 },
+          appVersion: this.appVersion,
+          modelAccounting: buildModelAccounting(null, readModelPricing(run.pricingSnapshot)),
         },
       })
 
@@ -132,6 +144,9 @@ export class PlanGenerationRunRepository {
           provider: run.modelProvider,
           modelName: run.modelName,
           ...(run.modelReasoningEffort ? { reasoningEffort: run.modelReasoningEffort } : {}),
+          ...(readModelPricing(run.pricingSnapshot)
+            ? { pricing: readModelPricing(run.pricingSnapshot)! }
+            : {}),
           promptVersion: run.promptVersion,
           outputSchemaVersion: run.outputSchemaVersion,
         },
@@ -156,6 +171,8 @@ export class PlanGenerationRunRepository {
           errorMessage: 'Persisted plan generation input does not satisfy the business contract',
           finishedAt: now,
           version: { increment: 1 },
+          appVersion: this.appVersion,
+          modelAccounting: buildModelAccounting(null, readModelPricing(run.pricingSnapshot)),
         },
       })
 
@@ -203,6 +220,7 @@ export class PlanGenerationRunRepository {
     expectedVersion: number,
     failure: PlanGenerationRunFailure,
     finishedAt: Date,
+    accounting: ModelAccounting = buildModelAccounting(null, null),
   ): Promise<RecordPlanGenerationRunFailureResult> {
     const updated = await this.database.planGenerationRun.updateMany({
       where: {
@@ -216,6 +234,8 @@ export class PlanGenerationRunRepository {
         errorMessage: sanitizePlanGenerationErrorMessage(failure.message),
         finishedAt,
         version: { increment: 1 },
+        appVersion: this.appVersion,
+        modelAccounting: accounting,
       },
     })
 
@@ -250,6 +270,8 @@ export class PlanGenerationRunRepository {
         "error_message" = ${DEADLINE_ERROR_MESSAGE},
         "finished_at" = ${now},
         "updated_at" = ${now},
+        "app_version" = ${this.appVersion},
+        "model_accounting" = COALESCE(run."model_accounting", ${JSON.stringify(buildModelAccounting(null, null))}::jsonb),
         "version" = run."version" + 1
       FROM expired
       WHERE run."id" = expired."id"

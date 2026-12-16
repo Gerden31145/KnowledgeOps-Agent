@@ -7,6 +7,8 @@ import {
 } from '@knowledgeops/contracts'
 import { z } from 'zod'
 
+import type { ModelCallResponse, ModelUsage } from '../models/model-usage.js'
+
 export const noteSemanticCriterionTypeSchema = acceptanceCriterionTypeSchema.extract([
   'SEMANTIC_CORRECTNESS',
   'TOPIC_COVERAGE',
@@ -92,16 +94,8 @@ export interface NoteVerificationOptions {
   // 只传安全错误类别，不回灌供应商错误正文或未经验证的模型回答。
   repairReason?: 'MODEL_OUTPUT_INVALID' | 'INVALID_MODEL_OUTPUT' | 'INVALID_MODEL_CITATION'
 }
-export type NoteVerificationUsage = {
-  inputTokens: number
-  outputTokens: number
-  totalTokens: number
-}
-export interface NoteVerificationResponse {
-  candidate: NoteVerificationCandidate
-  // null 表示供应商未提供完整、有效用量；不能当作 0 Token。
-  usage: NoteVerificationUsage | null
-}
+export type NoteVerificationUsage = ModelUsage
+export type NoteVerificationResponse = ModelCallResponse<NoteVerificationCandidate>
 export interface NoteVerificationPort {
   verify(
     request: NoteVerificationRequest,

@@ -18,6 +18,11 @@ const MODEL_SNAPSHOT = {
   catalogId: 'configured-primary',
   provider: 'configured',
   modelName: 'configured-model',
+  pricing: {
+    currency: 'CNY',
+    inputMicrounitsPerMillionTokens: 1_000_000,
+    outputMicrounitsPerMillionTokens: 2_000_000,
+  },
   promptVersion: 'prompt-v1',
   outputSchemaVersion: 'schema-v1',
 } as const
@@ -78,6 +83,7 @@ describe('PlanGenerationRepository against PostgreSQL', () => {
         model.reasoningEffort = reasoningEffort === 'low' ? 'max' : 'low'
         const saved = await database.planGenerationRun.findUniqueOrThrow({ where: { id: runId } })
         expect(saved.modelReasoningEffort).toBe(reasoningEffort ?? null)
+        expect(saved.pricingSnapshot).toEqual(MODEL_SNAPSHOT.pricing)
         const claimed = await new PlanGenerationRunRepository(database).claimForExecution(
           runId,
           new Date(QUEUED_AT.getTime() + 1_000),
@@ -85,6 +91,7 @@ describe('PlanGenerationRepository against PostgreSQL', () => {
         expect(claimed.status).toBe('CLAIMED')
         if (claimed.status !== 'CLAIMED') throw new Error('Expected claimed run')
         expect(claimed.run.request.model.reasoningEffort).toBe(reasoningEffort)
+        expect(claimed.run.request.model.pricing).toEqual(MODEL_SNAPSHOT.pricing)
         if (!reasoningEffort)
           expect(claimed.run.request.model).not.toHaveProperty('reasoningEffort')
       } finally {

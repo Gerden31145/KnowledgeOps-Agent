@@ -10,6 +10,8 @@ import type {
   CourseExerciseSubmissionStatus,
 } from '@knowledgeops/contracts'
 import { Logger } from '@nestjs/common'
+
+import { buildModelAccounting, readModelUsageFromError } from '../model-accounting.js'
 import { z } from 'zod'
 
 import type { CourseExerciseExecutionRepository } from './course-exercise-execution.repository.js'
@@ -51,9 +53,13 @@ export class CourseExerciseJobProcessor {
     const timeout = AbortSignal.timeout(
       Math.max(1, submission.deadlineAt.getTime() - this.clock().getTime()),
     )
+    let usage: Parameters<typeof buildModelAccounting>[0] = null
     try {
       const followUp = await evaluateCourseFollowUpAnswer(this.model, submission.request, {
         signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
+        onUsage: (value) => {
+          usage = value
+        },
       })
       const report = buildCourseExerciseReport(submission.exerciseSet, submission.answers, followUp)
       const completedAt = this.clock()
@@ -63,6 +69,7 @@ export class CourseExerciseJobProcessor {
         submission.expectedVersion,
         report,
         completedAt,
+        buildModelAccounting(usage, submission.pricing),
       )
       if (saved.status === 'RECORDED')
         return { submissionId: submission.submissionId, status: saved.submissionStatus }
@@ -101,6 +108,7 @@ export class CourseExerciseJobProcessor {
         submission.expectedVersion,
         errorCode,
         this.clock(),
+        buildModelAccounting(usage ?? readModelUsageFromError(error), submission.pricing),
       )
       if (recorded.status === 'SKIPPED')
         return {

@@ -4,6 +4,7 @@ import type {
   LangChainChatModelConfiguration,
   LangChainChatModelFactory,
 } from '../models/chat-model.js'
+import { readLangChainModelUsage } from '../models/model-usage.js'
 import type { NoteVerificationOptions, NoteVerificationUsage } from './note-verification.js'
 
 // 笔记判断、追问生成与回答验收复用 SDK 调用、用量读取及安全错误；不在这里重试。
@@ -27,14 +28,6 @@ export class NoteVerificationModelError extends Error {
     this.retryable = details.retryable ?? false
   }
 }
-
-const usageSchema = z
-  .object({
-    input_tokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-    output_tokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-    total_tokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-  })
-  .refine((usage) => usage.total_tokens === usage.input_tokens + usage.output_tokens)
 
 export async function invokeStructuredNoteModel<T>(
   configuration: LangChainChatModelConfiguration,
@@ -84,15 +77,7 @@ export async function invokeStructuredNoteModel<T>(
       [new SystemMessage(prompt), new HumanMessage(payload)],
       { signal: options.signal },
     )
-    const raw = z.object({ usage_metadata: usageSchema }).safeParse(response.raw)
-    const metadata = raw.success ? raw.data.usage_metadata : null
-    const usage = metadata
-      ? {
-          inputTokens: metadata.input_tokens,
-          outputTokens: metadata.output_tokens,
-          totalTokens: metadata.total_tokens,
-        }
-      : null
+    const usage = readLangChainModelUsage(response.raw)
     if (options.signal.aborted) throw new NoteVerificationModelError('MODEL_ABORTED', { usage })
     const truncated = z
       .object({ response_metadata: z.object({ finish_reason: z.literal('length') }) })

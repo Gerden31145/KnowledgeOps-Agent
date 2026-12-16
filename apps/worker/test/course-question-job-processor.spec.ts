@@ -31,6 +31,7 @@ function dependencies(answer: () => Promise<unknown> = async () => ({ answer: '�
       expectedVersion: 1,
       questionId,
       request,
+      pricing: null,
     },
   })
   const recordSuccess = vi.fn().mockResolvedValue({
@@ -64,6 +65,7 @@ describe('CourseQuestionJobProcessor', () => {
       1,
       '先处理微任务。',
       expect.any(Date),
+      expect.objectContaining({ usageComplete: false }),
     )
     expect(context.recordFailure).not.toHaveBeenCalled()
   })
@@ -81,6 +83,7 @@ describe('CourseQuestionJobProcessor', () => {
       1,
       'MODEL_UNAVAILABLE',
       expect.any(Date),
+      expect.objectContaining({ usageComplete: false }),
     )
     expect(context.recordSuccess).not.toHaveBeenCalled()
   })
@@ -95,7 +98,13 @@ describe('CourseQuestionJobProcessor', () => {
         questionId,
         status: 'FAILED',
       })
-      expect(context.recordFailure).toHaveBeenCalledWith(questionId, 1, code, expect.any(Date))
+      expect(context.recordFailure).toHaveBeenCalledWith(
+        questionId,
+        1,
+        code,
+        expect.any(Date),
+        expect.objectContaining({ usageComplete: false }),
+      )
       expect(context.recordSuccess).not.toHaveBeenCalled()
     },
   )

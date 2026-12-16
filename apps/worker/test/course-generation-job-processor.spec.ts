@@ -71,6 +71,8 @@ describe('CourseGenerationJobProcessor', () => {
       1,
       expect.objectContaining({ code: 'MODEL_UPSTREAM_ERROR', status: 'FAILED' }),
       expect.any(Date),
+      false,
+      expect.objectContaining({ usageComplete: false }),
     )
     expect(context.execute).not.toHaveBeenCalled()
   })

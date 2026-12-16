@@ -5,6 +5,13 @@ import type {
 
 import type { ApiEnvironment } from '../config/environment.js'
 
+export function readPlanGenerationModelPricing(
+  models: ApiEnvironment['PLAN_GENERATION_MODELS_JSON'],
+  catalogId: string,
+) {
+  return models.find((model) => model.id === catalogId)?.pricing
+}
+
 export class PlanGenerationModelCatalog {
   constructor(
     private readonly models: ApiEnvironment['PLAN_GENERATION_MODELS_JSON'],
@@ -36,6 +43,7 @@ export class PlanGenerationModelCatalog {
         : {}),
       promptVersion: this.promptVersion,
       outputSchemaVersion: this.outputSchemaVersion,
+      ...(configuredModel.pricing ? { pricing: configuredModel.pricing } : {}),
     }
   }
 }

@@ -8,6 +8,11 @@ import {
   type LangChainChatModelFactory,
 } from '../models/chat-model.js'
 import {
+  readLangChainModelUsage,
+  type ModelCallResponse,
+  type ModelUsage,
+} from '../models/model-usage.js'
+import {
   COURSE_GENERATION_OUTPUT_SCHEMA_VERSION,
   COURSE_GENERATION_PROMPT_VERSION,
   type CourseGenerationOptions,
@@ -33,6 +38,8 @@ const COURSE_GENERATION_SYSTEM_PROMPTS = {
 type CourseGenerationPromptVersion = keyof typeof COURSE_GENERATION_SYSTEM_PROMPTS
 
 export class CourseGenerationModelError extends Error {
+  readonly usage: ModelUsage | null
+
   constructor(
     readonly code:
       | 'MODEL_CONFIGURATION_ERROR'
@@ -40,10 +47,11 @@ export class CourseGenerationModelError extends Error {
       | 'MODEL_OUTPUT_INVALID'
       | 'MODEL_ABORTED',
     message: string,
-    options?: ErrorOptions,
+    options?: ErrorOptions & { usage?: ModelUsage | null },
   ) {
     super(message, options)
     this.name = 'CourseGenerationModelError'
+    this.usage = options?.usage ?? null
   }
 }
 
@@ -56,7 +64,7 @@ export class LangChainCourseGenerator implements CourseGenerationPort {
   async generate(
     request: CourseGenerationRequest,
     options?: CourseGenerationOptions,
-  ): Promise<CourseGenerationOutput> {
+  ): Promise<ModelCallResponse<CourseGenerationOutput>> {
     const apiKey = this.readSupportedApiKey(request)
     const chatModel = this.createChatModel({
       apiKey,
@@ -83,14 +91,15 @@ export class LangChainCourseGenerator implements CourseGenerationPort {
         [new SystemMessage(systemPrompt), new HumanMessage({ content: JSON.stringify(request) })],
         options?.signal ? { signal: options.signal } : undefined,
       )
+      const usage = readLangChainModelUsage(response.raw)
       const parsed = courseLearningPackageSchema.safeParse(response.parsed)
       if (!parsed.success)
         throw new CourseGenerationModelError(
           'MODEL_OUTPUT_INVALID',
           'The model returned an invalid course learning package',
-          { cause: parsed.error },
+          { cause: parsed.error, usage },
         )
-      return parsed.data
+      return { candidate: parsed.data, usage }
     } catch (error: unknown) {
       if (error instanceof CourseGenerationModelError) throw error
       if (options?.signal?.aborted)

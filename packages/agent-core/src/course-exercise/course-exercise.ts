@@ -11,6 +11,8 @@ import {
 } from '@knowledgeops/contracts'
 import { z } from 'zod'
 
+import { unwrapModelCallResponse, type ModelUsage } from '../models/model-usage.js'
+
 export const COURSE_EXERCISE_PROMPT_VERSION = 'course-exercise-v1'
 export const COURSE_EXERCISE_OUTPUT_SCHEMA_VERSION = 'course-exercise-output-v1'
 
@@ -48,6 +50,7 @@ export type CourseFollowUpVerificationRequest = z.infer<
 >
 export interface CourseExerciseVerificationOptions {
   signal?: AbortSignal
+  onUsage?: (usage: ModelUsage | null) => void
 }
 export interface CourseExerciseVerificationPort {
   verify(
@@ -104,9 +107,9 @@ export async function evaluateCourseFollowUpAnswer(
 ): Promise<CourseFollowUpEvaluation> {
   const parsed = courseFollowUpVerificationRequestSchema.safeParse(request)
   if (!parsed.success) throw new InvalidCourseExerciseEvaluationError('Invalid evaluation request')
-  const evaluated = courseFollowUpEvaluationSchema.safeParse(
-    await port.verify(parsed.data, options),
-  )
+  const response = unwrapModelCallResponse(await port.verify(parsed.data, options))
+  options?.onUsage?.(response.usage)
+  const evaluated = courseFollowUpEvaluationSchema.safeParse(response.candidate)
   if (!evaluated.success)
     throw new InvalidCourseExerciseEvaluationError('Invalid follow-up evaluation')
   return evaluated.data

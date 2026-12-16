@@ -92,8 +92,17 @@ describe('course question answering', () => {
   })
 
   it.each([
-    { parsed: '{"answer":"来自 SDK 字符串的回答。"}', raw: {} },
-    { parsed: null, raw: { content: '{"answer":"来自原始 JSON 的回答。"}' } },
+    {
+      parsed: '{"answer":"来自 SDK 字符串的回答。"}',
+      raw: { usage_metadata: { input_tokens: 3, output_tokens: 5, total_tokens: 8 } },
+    },
+    {
+      parsed: null,
+      raw: {
+        content: '{"answer":"来自原始 JSON 的回答。"}',
+        usage_metadata: { input_tokens: 3, output_tokens: 5, total_tokens: 8 },
+      },
+    },
   ])('parses serialized SDK output while keeping the answer contract', async (output) => {
     const invoke = vi.fn(async () => output)
     const factory = vi.fn(() => ({
@@ -102,7 +111,8 @@ describe('course question answering', () => {
     const answering = new LangChainCourseQuestionAnswering({ apiKey: 'fixture-key' }, factory)
 
     await expect(answering.answer(request())).resolves.toEqual({
-      answer: output.parsed ? '来自 SDK 字符串的回答。' : '来自原始 JSON 的回答。',
+      candidate: { answer: output.parsed ? '来自 SDK 字符串的回答。' : '来自原始 JSON 的回答。' },
+      usage: { inputTokens: 3, outputTokens: 5, totalTokens: 8 },
     })
   })
 

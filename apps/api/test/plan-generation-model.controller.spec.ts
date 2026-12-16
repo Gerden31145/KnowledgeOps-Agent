@@ -8,7 +8,16 @@ describe('PlanGenerationModelController', () => {
   it('accepts and resolves reasoning effort without exposing it in the browser catalog', () => {
     const environment = readApiEnvironment({
       PLAN_GENERATION_MODELS_JSON: JSON.stringify([
-        { id: 'glm-primary', model: 'glm-5.3', reasoningEffort: 'low' },
+        {
+          id: 'glm-primary',
+          model: 'glm-5.3',
+          reasoningEffort: 'low',
+          pricing: {
+            currency: 'CNY',
+            inputMicrounitsPerMillionTokens: 8_000_000,
+            outputMicrounitsPerMillionTokens: 28_000_000,
+          },
+        },
       ]),
     })
     const catalog = new PlanGenerationModelCatalog(
@@ -17,7 +26,10 @@ describe('PlanGenerationModelController', () => {
       'plan-generation-v2',
       'plan-generation-output-v2',
     )
-    expect(catalog.resolve('glm-primary')).toMatchObject({ reasoningEffort: 'low' })
+    expect(catalog.resolve('glm-primary')).toMatchObject({
+      reasoningEffort: 'low',
+      pricing: { currency: 'CNY', outputMicrounitsPerMillionTokens: 28_000_000 },
+    })
     expect(catalog.list()).toEqual([{ id: 'glm-primary', label: 'glm-primary' }])
     expect(() =>
       readApiEnvironment({

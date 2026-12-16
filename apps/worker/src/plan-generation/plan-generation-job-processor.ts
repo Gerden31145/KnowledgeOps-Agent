@@ -15,6 +15,8 @@ import {
   type PlanGenerationRequestedEventPayload,
 } from '@knowledgeops/contracts'
 import { Logger } from '@nestjs/common'
+
+import { buildModelAccounting, readModelUsageFromError } from '../model-accounting.js'
 import { UnrecoverableError, type Job, type Processor } from 'bullmq'
 
 import { toError } from '../outbox/outbox-dispatch-error.js'
@@ -132,9 +134,14 @@ export class PlanGenerationJobProcessor implements PlanGenerationJobHandler {
       runVersion: claimed.run.expectedVersion,
     })
 
+    let usage: Parameters<typeof buildModelAccounting>[0] = null
+    const pricing = claimed.run.request.model.pricing ?? null
     try {
       const candidate = await generatePlanCandidate(this.generator, claimed.run.request, {
         signal: deadlineSignal.signal,
+        onUsage: (value) => {
+          usage = value
+        },
       })
       this.dependencyGuard(candidate)
 
@@ -151,6 +158,7 @@ export class PlanGenerationJobProcessor implements PlanGenerationJobHandler {
         finishedAt: this.clock(),
         generationRunId: claimed.run.generationRunId,
         goalId: claimed.run.goalId,
+        accounting: buildModelAccounting(usage, pricing),
       })
 
       if (finalized.status === 'FINALIZED') {
@@ -185,6 +193,7 @@ export class PlanGenerationJobProcessor implements PlanGenerationJobHandler {
         claimed.run.expectedVersion,
         failure,
         this.clock(),
+        buildModelAccounting(usage ?? readModelUsageFromError(error), pricing),
       )
 
       if (recorded.status === 'SKIPPED') {
