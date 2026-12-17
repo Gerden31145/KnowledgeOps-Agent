@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/vue-query'
 import { computed, toValue, type MaybeRefOrGetter } from 'vue'
-import { knowledgeOpsQueryKeys } from '../lib/query-keys'
+import { knowledgeOpsQueryKeys, WORKSPACE_PAGE_STALE_MS } from '../lib/query-keys'
 import { TASK_DISCOVERY_POLL_MS } from '../lib/verification-polling'
 import { usePlanApi } from './use-plan-api'
 import { useWorkspaceSessionEpoch } from './use-session-user'
@@ -24,7 +24,7 @@ export function usePlanCollectionQuery(enabled: MaybeRefOrGetter<boolean> = true
     queryKey: computed(() => knowledgeOpsQueryKeys.planCollection(sessionEpoch.value)),
     enabled: computed(() => toValue(enabled)),
     queryFn: ({ signal }) => api.getPlans(signal),
-    staleTime: 0,
+    staleTime: WORKSPACE_PAGE_STALE_MS,
     retry: false,
     refetchInterval: (query) =>
       query.state.data?.resumableGoals.some(
@@ -33,8 +33,8 @@ export function usePlanCollectionQuery(enabled: MaybeRefOrGetter<boolean> = true
         ? TASK_DISCOVERY_POLL_MS
         : false,
     refetchIntervalInBackground: false,
-    refetchOnWindowFocus: true,
-    refetchOnReconnect: true,
+    refetchOnWindowFocus: 'always',
+    refetchOnReconnect: 'always',
   })
 }
 
@@ -49,7 +49,7 @@ export function usePlanQuery(planId: MaybeRefOrGetter<string | null>) {
       return api.getPlan(id, signal)
     },
     enabled: computed(() => Boolean(toValue(planId))),
-    staleTime: 0,
+    staleTime: WORKSPACE_PAGE_STALE_MS,
     retry: false,
     refetchInterval: (query) => {
       if (query.state.error) return false
@@ -59,8 +59,8 @@ export function usePlanQuery(planId: MaybeRefOrGetter<string | null>) {
         ? TASK_DISCOVERY_POLL_MS
         : false
     },
-    refetchOnWindowFocus: true,
-    refetchOnReconnect: true,
+    refetchOnWindowFocus: 'always',
+    refetchOnReconnect: 'always',
   })
 }
 

@@ -24,7 +24,8 @@ export function useWorkspaceSession() {
   const { $queryClient } = useNuxtApp()
 
   async function resolve() {
-    status.value = 'pending'
+    // 站内跳转时保留当前页已确认的身份，避免重新校验期间卸载整页内容。
+    if (!user.value) status.value = 'pending'
     issue.value = null
     try {
       const session = await $queryClient.fetchQuery({
@@ -54,5 +55,5 @@ export function useWorkspaceSession() {
     }
   }
 
-  return { resolve }
+  return { resolve, user }
 }

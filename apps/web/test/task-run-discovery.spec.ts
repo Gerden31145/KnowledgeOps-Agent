@@ -8,8 +8,10 @@ import {
   type TaskSummaryResponse,
 } from '@knowledgeops/contracts'
 import { validCourseLearningPackage } from '../../../packages/agent-core/test/fixtures/course-generation.js'
+import { prefetchWorkspacePage } from '../app/composables/prefetch-workspace-page'
 import { useTaskQuery } from '../app/composables/use-course-query'
 import { usePlanQuery } from '../app/composables/use-workspace-queries'
+import { knowledgeOpsQueryKeys } from '../app/lib/query-keys'
 import { TASK_DISCOVERY_POLL_MS } from '../app/lib/verification-polling'
 import { taskDetail, taskId, runId, otherRunId } from './fixtures/note-verification'
 
@@ -98,6 +100,7 @@ const activePlan: PlanDetailResponse = {
 
 let scope: EffectScope
 const mount = () => scope.run(() => useTaskQuery(taskId))!
+const taskRoute = { path: `/app/tasks/${taskId}`, params: { taskId }, query: {} }
 async function tick(ms = 0) {
   await vi.advanceTimersByTimeAsync(ms)
   await nextTick()
@@ -122,6 +125,45 @@ describe('course and plan discovery', () => {
     focusManager.setFocused(undefined)
     onlineManager.setOnline(true)
     vi.useRealTimers()
+  })
+
+  it('reuses a prefetched task on mount but still refreshes on reconnect', async () => {
+    ports.summaryRead.mockResolvedValue(summaryFor(courseTask()))
+    await prefetchWorkspacePage(taskRoute)
+    const query = mount()
+    expect(query.data.value?.id).toBe(taskId)
+    await tick()
+    expect(ports.read).toHaveBeenCalledTimes(1)
+    expect(ports.summaryRead).not.toHaveBeenCalled()
+    onlineManager.setOnline(false)
+    onlineManager.setOnline(true)
+    await tick()
+    expect(ports.summaryRead).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not cache a different task during navigation', async () => {
+    ports.read.mockResolvedValueOnce(taskDetail({ id: otherRunId }))
+    await prefetchWorkspacePage(taskRoute)
+    expect(ports.read).toHaveBeenCalledTimes(1)
+    expect(ports.client.getQueryData(knowledgeOpsQueryKeys.task(taskId))).toBeUndefined()
+  })
+
+  it('lets the page reuse a slow plan request after the navigation wait ends', async () => {
+    let finish!: (plan: PlanDetailResponse) => void
+    ports.planRead.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+    const navigation = prefetchWorkspacePage({
+      path: '/app/plan',
+      params: {},
+      query: { plan: activePlan.id },
+    })
+    await tick(400)
+    await navigation
+    const query = scope.run(() => usePlanQuery(activePlan.id))!
+    expect(query.isPending.value).toBe(true)
+    finish(activePlan)
+    await tick()
+    expect(query.data.value?.id).toBe(activePlan.id)
+    expect(ports.planRead).toHaveBeenCalledTimes(1)
   })
 
   it('does not poll a stable course and reuses immutable content on a summary refresh', async () => {

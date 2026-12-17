@@ -50,7 +50,6 @@ const collection = usePlanCollectionQuery(
     !explicit.value &&
     (sessionStatus.value === 'pending' || sessionStatus.value === 'authenticated'),
 )
-const sessionResolving = computed(() => sessionStatus.value === 'pending' && Boolean(user.value))
 const resolving = computed(
   () => Boolean(user.value) && !creating.value && !explicit.value && collection.isPending.value,
 )
@@ -110,12 +109,7 @@ const showingCollection = computed(() => {
   return Boolean(data && (data.plans.length > 0 || data.resumableGoals.length > 0))
 })
 const canShowForm = computed(
-  () =>
-    showingForm.value &&
-    !sessionResolving.value &&
-    !resolving.value &&
-    !collectionError.value &&
-    !sessionIssue.value,
+  () => showingForm.value && !resolving.value && !collectionError.value && !sessionIssue.value,
 )
 let draftReady = false
 let formViewReported = false
@@ -424,11 +418,6 @@ function errorMessage(error: unknown): string {
         ><button class="action-button" @click="router.go(0)">重新读取</button></template
       >
     </AsyncStatePanel>
-    <AsyncStatePanel
-      v-else-if="sessionResolving"
-      title="正在确认登录状态"
-      description="请稍候，确认后会恢复你保存的学习进度。"
-    />
     <AsyncStatePanel
       v-else-if="resolving"
       title="正在找回学习进度"
