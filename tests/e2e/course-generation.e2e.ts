@@ -171,12 +171,32 @@ test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需�
     timeout: 15_000,
   })
   await expect(page.getByLabel('你的问题', { exact: true })).toHaveValue('')
+  const plainAnswer = f.questionUpstream.state.answer
+  f.questionUpstream.state.answer = [
+    '**微任务会在当前调用栈清空后**、下一次渲染前执行。',
+    '## 调度顺序',
+    '- 先执行同步代码\n- 再处理 `Promise` 回调',
+    '| 类型 | 顺序 |\n| --- | --- |\n| 同步代码 | 先 |\n| 微任务 | 后 |',
+    '```js\nconst ready = Promise.resolve()\n```',
+    '<img src=x onerror=alert(1)> [危险链接](javascript:alert(1))',
+  ].join('\n\n')
   await page.getByRole('button', { name: '就本节提问', exact: true }).first().click()
   await page.getByLabel('你的问题', { exact: true }).fill('为什么这里不会阻塞下一次渲染？')
   await page.getByRole('button', { name: '发送问题', exact: true }).click()
   await expect(page.getByText('微任务会在当前调用栈清空后', { exact: false })).toBeVisible({
     timeout: 15_000,
   })
+  f.questionUpstream.state.answer = plainAnswer
+  const history = page.getByRole('region', { name: '答疑记录' })
+  await expect(history.locator('strong')).toHaveText('微任务会在当前调用栈清空后')
+  await expect(history.getByRole('heading', { name: '调度顺序' })).toBeVisible()
+  await expect(history.locator('li code')).toHaveText('Promise')
+  await expect(history.getByRole('cell', { name: '同步代码' })).toBeVisible()
+  await expect(history.locator('pre code.language-javascript')).toHaveText(
+    'const ready = Promise.resolve()',
+  )
+  await expect(history.getByRole('button', { name: '复制代码' })).toBeVisible()
+  await expect(history.locator('img, a')).toHaveCount(0)
   expect(f.questionUpstream.calls).toHaveLength(2)
   expect(f.questionUpstream.calls[1]?.maxTokens).toBe(2048)
   const modelRequest = JSON.parse(f.questionUpstream.calls[1]!.body) as {
@@ -192,6 +212,7 @@ test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需�
     page.getByText('为什么这里不会阻塞下一次渲染？', { exact: true }).first(),
   ).toBeVisible()
   await expect(page.getByText('微任务会在当前调用栈清空后', { exact: false })).toBeVisible()
+  await expect(history.getByRole('table')).toBeVisible()
   expect(f.questionUpstream.calls).toHaveLength(2)
 
   const questionRequestIds: string[] = []

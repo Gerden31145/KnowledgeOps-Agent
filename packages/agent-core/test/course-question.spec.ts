@@ -67,8 +67,8 @@ describe('course question answering', () => {
     const factory = vi.fn(() => ({ withStructuredOutput })) as unknown as LangChainChatModelFactory
     const answering = new LangChainCourseQuestionAnswering({ apiKey: 'fixture-key' }, factory)
 
-    await answering.answer(request('QUICK'))
-    await answering.answer(request('DEEP'))
+    const depths = ['QUICK', 'DEEP', 'CONTEXTUAL'] as const
+    for (const depth of depths) await answering.answer(request(depth))
 
     expect(factory).toHaveBeenNthCalledWith(
       1,
@@ -88,6 +88,16 @@ describe('course question answering', () => {
     const secondMessages = invocations[1]!
     expect(String(firstMessages[0]?.content)).toContain('Answer directly and briefly')
     expect(String(secondMessages[0]?.content)).toContain('core mechanism')
+    for (const [index, depth] of depths.entries()) {
+      const messages = invocations[index]!
+      const prompt = String(messages[0]?.content)
+      expect(prompt).toContain('conversational Markdown')
+      expect(prompt).toContain('fenced code blocks')
+      expect(prompt).toContain(`${COURSE_QUESTION_POLICIES[depth].maxAnswerCharacters} characters`)
+      expect(JSON.parse(String(messages[1]?.content))).toMatchObject({
+        promptVersion: 'course-question-v3',
+      })
+    }
     expect(String(firstMessages[1]?.content)).not.toContain('exercises')
   })
 

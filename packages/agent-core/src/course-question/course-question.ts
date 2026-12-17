@@ -3,7 +3,7 @@ import { z } from 'zod'
 
 import { unwrapModelCallResponse, type ModelUsage } from '../models/model-usage.js'
 
-export const COURSE_QUESTION_PROMPT_VERSION = 'course-question-v2'
+export const COURSE_QUESTION_PROMPT_VERSION = 'course-question-v3'
 export const COURSE_QUESTION_OUTPUT_SCHEMA_VERSION = 'course-question-output-v1'
 
 export const COURSE_QUESTION_POLICIES = {
@@ -12,21 +12,21 @@ export const COURSE_QUESTION_POLICIES = {
     maxAnswerCharacters: 500,
     maxOutputTokens: 512,
     instruction:
-      'Answer directly and briefly. Clarify only the selected concept and at most one necessary caveat. Do not use headings or expand into a full lesson.',
+      'Answer directly and briefly. Focus on the immediate question and at most one necessary caveat. Skip headings. Use a tiny snippet or a short list only if clearer than prose.',
   },
   CONTEXTUAL: {
     historyLimit: 4,
     maxAnswerCharacters: 1_500,
     maxOutputTokens: 1_024,
     instruction:
-      'Answer in 2-4 short paragraphs. Explain the concept, connect it to the supplied development scenario, and include one short example only when it helps.',
+      'Connect the concept to the learner’s situation. When helpful, walk through one concrete example, showing what happens and why. Use a short list, heading or comparison table if it makes the explanation easier to follow.',
   },
   DEEP: {
     historyLimit: 6,
     maxAnswerCharacters: 3_500,
     maxOutputTokens: 2_048,
     instruction:
-      'Give a structured explanation with core mechanism, development scenario, and boundaries or misconceptions. Include a small code example when useful, without turning the answer into a broad curriculum.',
+      'Explain the core mechanism step by step through a realistic example. Trace the relevant inputs and results, then address a useful boundary case or misconception. Use headings for longer explanations, related snippets or a comparison table when helpful. Stay focused on the question.',
   },
 } as const
 

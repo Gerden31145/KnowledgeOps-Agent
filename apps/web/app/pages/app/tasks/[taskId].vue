@@ -53,13 +53,20 @@ watch([courseTab, questionPanelTarget], async ([next, target], [previous, previo
   }
   questionPanelOpen.value = false
   await nextTick()
+  if (courseTab.value !== next) return
+  if (next === 'question') {
+    // 深读时正文收起会把视口截到页脚，先让解除吸顶的标题留在原位。
+    const header = courseHeader.value
+    if (header && header.getBoundingClientRect().top < 0) {
+      header.scrollIntoView({ behavior: 'instant', block: 'start' })
+    }
+    if (document.activeElement?.id !== 'course-tab-question') scrollToQuestion()
+    return
+  }
   const panel = document.getElementById(`course-panel-${next}`)
-  if (!panel || courseTab.value !== next) return
+  if (!panel) return
   const top = window.scrollY + panel.getBoundingClientRect().top - courseHeaderHeight.value - 16
-  window.scrollTo({
-    top: next === 'question' ? top : (scrollPositions[next] ?? top),
-    behavior: 'instant',
-  })
+  window.scrollTo({ top: scrollPositions[next] ?? top, behavior: 'instant' })
 })
 watch(
   () => [task.data.value?.id, task.data.value?.course?.sections, courseTab.value] as const,
@@ -72,9 +79,23 @@ watch(
   },
   { flush: 'post', immediate: true },
 )
-async function selectCourseTab(value: CourseTab) {
+async function selectCourseTab(value: CourseTab, keyboardNavigation = false) {
+  // 方向键在页签间移动时保留焦点，按 Enter 或点击才进入对话。
+  if (keyboardNavigation) {
+    document.getElementById(`course-tab-${value}`)?.focus({ preventScroll: true })
+    if (courseTab.value === value) return
+  }
+  if (value === 'question' && questionExpanded.value) {
+    scrollToQuestion()
+    return
+  }
   await router.replace({ query: { ...route.query, tab: value }, hash: '' })
   await nextTick()
+  if (keyboardNavigation) return
+  if (value === 'question') {
+    if (document.activeElement?.id === 'course-tab-question') scrollToQuestion()
+    return
+  }
   document.getElementById(`course-tab-${value}`)?.focus({ preventScroll: true })
 }
 async function courseTabKey(event: KeyboardEvent) {
@@ -89,7 +110,7 @@ async function courseTabKey(event: KeyboardEvent) {
       : event.key === 'End'
         ? courseTabs.length - 1
         : (index + (event.key === 'ArrowRight' ? 1 : -1) + courseTabs.length) % courseTabs.length
-  await selectCourseTab(courseTabs[nextIndex]!.id)
+  await selectCourseTab(courseTabs[nextIndex]!.id, true)
 }
 
 const courseHeader = ref<HTMLElement | null>(null)
@@ -108,9 +129,16 @@ watch(
   },
   { immediate: true, flush: 'post' },
 )
+function scrollBehavior() {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+}
+function scrollToQuestion() {
+  const panel = questionPanelTarget.value
+  panel?.focus({ preventScroll: true })
+  panel?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' })
+}
 function scrollToTop() {
-  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  window.scrollTo({ top: 0, behavior: reducedMotion ? 'instant' : 'smooth' })
+  window.scrollTo({ top: 0, behavior: scrollBehavior() })
 }
 
 const queryClient = useQueryClient()
@@ -307,7 +335,9 @@ function captureCourseSelection(
       <div
         ref="courseHeader"
         :class="
-          task.data.value.type === 'COURSE' && task.data.value.course?.status === 'READY'
+          !questionExpanded &&
+          task.data.value.type === 'COURSE' &&
+          task.data.value.course?.status === 'READY'
             ? 'sticky top-0 z-20 bg-canvas'
             : ''
         "
@@ -432,7 +462,8 @@ function captureCourseSelection(
               role="tabpanel"
               aria-labelledby="course-tab-question"
               tabindex="0"
-              class="mt-4 focus-visible:outline-2 focus-visible:outline-link"
+              class="mx-auto mt-4 max-w-[53rem] focus-visible:outline-2 focus-visible:outline-link"
+              @keydown.esc.self="selectCourseTab(returnTab)"
             />
             <div
               v-show="courseTab === 'content'"

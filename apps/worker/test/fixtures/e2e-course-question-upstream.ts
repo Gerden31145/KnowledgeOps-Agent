@@ -4,6 +4,7 @@ export function createCourseQuestionUpstream(port = 4500) {
   const calls: { body: string; maxTokens: unknown }[] = []
   const state = {
     failNext: false,
+    answer: '微任务会在当前调用栈清空后、下一次渲染前执行。可以结合本节情景理解这个顺序。',
     exerciseOutcome: 'PASSED' as 'PASSED' | 'FAILED' | 'INSUFFICIENT_EVIDENCE',
   }
   const server = createServer((request, response) => {
@@ -34,9 +35,7 @@ export function createCourseQuestionUpstream(port = 4500) {
           suggestions:
             state.exerciseOutcome === 'PASSED' ? [] : ['补充当前任务、微任务与渲染的顺序。'],
         }
-      : {
-          answer: '微任务会在当前调用栈清空后、下一次渲染前执行；可以结合本节情景理解这个顺序。',
-        }
+      : { answer: state.answer }
     response.writeHead(200, { 'content-type': 'application/json' })
     response.end(
       JSON.stringify({

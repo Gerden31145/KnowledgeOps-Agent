@@ -246,9 +246,11 @@ function depthLabel(value: CourseQuestionDepth): string {
 // 两种宽度下回答的换行不同，分别记住阅读位置。停在底部时继续显示最新回答。
 const historyOffsets: Partial<Record<'sidebar' | 'expanded', number>> = {}
 const historyView = computed(() => (props.expanded ? 'expanded' : 'sidebar'))
+const historyAtTop = ref(true)
 function rememberHistoryOffset() {
   const list = historyElement.value
   if (!list?.clientHeight) return
+  historyAtTop.value = list.scrollTop <= 1
   if (list.scrollHeight - list.scrollTop - list.clientHeight <= 1) {
     delete historyOffsets[historyView.value]
   } else {
@@ -258,7 +260,10 @@ function rememberHistoryOffset() {
 async function restoreHistoryOffset() {
   await nextTick()
   const list = historyElement.value
-  if (list && props.visible) list.scrollTop = historyOffsets[historyView.value] ?? list.scrollHeight
+  if (list && props.visible) {
+    list.scrollTop = historyOffsets[historyView.value] ?? list.scrollHeight
+    historyAtTop.value = list.scrollTop <= 1
+  }
 }
 
 function panelKeydown(event: KeyboardEvent) {
@@ -318,13 +323,12 @@ watch(
   },
   { flush: 'post' },
 )
-watch(
-  () => [props.open, props.section?.id],
-  async () => {
-    await nextTick()
-    if (props.section && (props.open || props.expanded)) questionInput.value?.focus()
-  },
-)
+watch([() => props.open, () => props.section?.id], async ([open, sectionId], [, previousId]) => {
+  // 从侧栏展开时 open 会变为 false，此时聚焦输入框会打断页面滚动。
+  if (!sectionId || (!open && (!props.expanded || sectionId === previousId))) return
+  await nextTick()
+  questionInput.value?.focus()
+})
 watch(
   () => props.open,
   (open) => {
@@ -368,7 +372,7 @@ onBeforeUnmount(() => {
     class="min-w-0 flex-col overflow-clip border border-hairline-strong bg-surface-elevated [container-type:size]"
     :class="
       expanded
-        ? 'flex h-[calc(100dvh-var(--course-question-offset))] min-h-80'
+        ? 'flex h-dvh'
         : [
             'z-50 h-[85dvh] max-lg:[@media(max-height:30rem)]:h-dvh lg:sticky lg:top-[var(--course-question-offset)] lg:z-auto lg:h-[calc(100dvh-var(--course-question-offset))] lg:self-start',
             open ? 'fixed inset-x-0 bottom-0 flex' : 'hidden lg:flex',
@@ -418,7 +422,8 @@ onBeforeUnmount(() => {
 
     <div
       ref="historyElement"
-      class="min-h-0 flex-1 overflow-y-auto overscroll-y-contain p-5 wrap-anywhere focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link"
+      class="min-h-0 flex-1 overflow-y-auto px-4 py-5 wrap-anywhere focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link"
+      :class="{ 'overscroll-y-contain': !expanded || !historyAtTop }"
       role="region"
       aria-label="答疑记录"
       tabindex="0"
@@ -439,11 +444,14 @@ onBeforeUnmount(() => {
       <p v-else-if="readOnly" class="text-base text-muted">
         这份计划已取消，只能查看已有答疑记录。
       </p>
-      <p v-else class="text-base text-muted">
+      <p v-else-if="!history.data.value?.questions.length" class="text-base text-muted">
         可以直接提问，也可以在下方指定章节，或在课程中选中一段原文。
       </p>
 
-      <div class="mt-5 space-y-5" aria-live="polite">
+      <div
+        class="mt-5 space-y-8 first:mt-0 [@container(width>=40rem)]:space-y-12"
+        aria-live="polite"
+      >
         <p v-if="history.isPending.value" class="text-base text-muted">正在恢复答疑历史…</p>
         <div v-else-if="history.isError.value" class="text-base text-warning">
           <p>答疑历史暂时读取失败。</p>
@@ -454,22 +462,28 @@ onBeforeUnmount(() => {
         <article
           v-for="item in history.data.value?.questions"
           :key="item.id"
-          class="border-t border-hairline pt-4"
+          class="space-y-5 [@container(width>=40rem)]:space-y-7"
         >
-          <p class="text-sm text-muted">{{ depthLabel(item.depth) }} · 你问</p>
-          <p class="mt-1 whitespace-pre-line text-base text-ink">{{ item.question }}</p>
-          <p v-if="item.answer" class="mt-3 whitespace-pre-line text-base leading-7 text-body">
-            {{ item.answer }}
+          <p
+            class="ml-auto w-fit max-w-[90%] rounded-3xl bg-link/15 px-4 py-2 whitespace-pre-wrap text-base leading-7 text-ink [@container(width>=40rem)]:max-w-[80%]"
+            :title="depthLabel(item.depth)"
+          >
+            {{ item.question }}
           </p>
-          <p v-else-if="item.status === 'FAILED'" class="mt-3 text-base text-warning">
+          <CourseAnswerMarkdown v-if="item.answer" :text="item.answer" />
+          <p v-else-if="item.status === 'FAILED'" class="text-base text-warning">
             本次回答未完成，可以重新提问。
           </p>
-          <p v-else class="mt-3 text-base text-muted">回答仍在处理中，可稍后刷新历史。</p>
+          <p v-else class="text-base text-muted">回答仍在处理中，可稍后刷新历史。</p>
         </article>
       </div>
     </div>
 
-    <form v-if="!readOnly" class="shrink-0 p-3" @submit.prevent="submit">
+    <form
+      v-if="!readOnly"
+      class="shrink-0 p-3 [@container(width>=40rem)]:px-4"
+      @submit.prevent="submit"
+    >
       <div
         class="cursor-text rounded-3xl border border-hairline-strong bg-surface-card p-2 focus-within:border-link"
         @click="focusComposer"
