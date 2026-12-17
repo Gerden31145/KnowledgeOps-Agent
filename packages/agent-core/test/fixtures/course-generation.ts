@@ -1,5 +1,6 @@
 import type { CourseGenerationRequest } from '../../src/index.js'
 import {
+  COURSE_GENERATION_OUTPUT_SCHEMA_VERSION,
   COURSE_GENERATION_PROMPT_VERSION,
   type CourseLearningPackage,
 } from '@knowledgeops/contracts'
@@ -11,7 +12,7 @@ export const validCourseGenerationRequest = {
     provider: 'openai',
     modelName: 'test-model',
     promptVersion: COURSE_GENERATION_PROMPT_VERSION,
-    outputSchemaVersion: 'course-generation-output-v1',
+    outputSchemaVersion: COURSE_GENERATION_OUTPUT_SCHEMA_VERSION,
   },
   goal: {
     title: '准备前端实习面试',
@@ -81,6 +82,17 @@ export const validCourseLearningPackage = {
       knowledgePointIds: ['event-loop'],
       prompt: '结合一次 Vue 状态更新，解释 nextTick 与 setTimeout 回调的先后依据。',
       rubric: ['说明当前任务先完成', '说明微任务队列清空时机', '区分 Vue DOM 更新与浏览器绘制'],
+      referenceAnswer:
+        '在同一次点击中，先修改 Vue 状态，再调用 nextTick 并注册定时器。当前任务执行完后，浏览器先清空微任务队列，Vue 刷新 DOM 后执行 nextTick 回调。setTimeout 回调要等后续任务才能执行。此时能读到更新后的 DOM，但浏览器未必已经绘制到屏幕上。',
     },
   },
 } as const satisfies CourseLearningPackage
+
+const { id, knowledgePointIds, prompt, rubric } = validCourseLearningPackage.exercises.followUp
+export const legacyCourseLearningPackage = {
+  sections: validCourseLearningPackage.sections,
+  exercises: {
+    multipleChoice: validCourseLearningPackage.exercises.multipleChoice,
+    followUp: { id, knowledgePointIds, prompt, rubric },
+  },
+}

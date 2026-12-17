@@ -29,38 +29,38 @@ const planReturn = computed(() => ({
   path: '/app/plan',
   query: task.data.value ? { plan: task.data.value.stage.plan.id } : {},
 }))
-const courseGenerationNow = ref(Date.now())
-const courseGenerationElapsed = computed(() => {
-  const queuedAt = task.data.value?.course?.generationQueuedAt
-  if (!queuedAt) return '0:00'
-  const elapsedSeconds = Math.max(
-    0,
-    Math.floor((courseGenerationNow.value - Date.parse(queuedAt)) / 1_000),
-  )
-  const minutes = Math.floor(elapsedSeconds / 60)
-  const seconds = String(elapsedSeconds % 60).padStart(2, '0')
-  return `${minutes}:${seconds}`
-})
-watch(
-  () => task.data.value?.course?.status === 'GENERATING',
-  (generating, _previous, onCleanup) => {
-    courseGenerationNow.value = Date.now()
-    if (!generating || !import.meta.client) return
-    const timer = window.setInterval(() => {
-      courseGenerationNow.value = Date.now()
-    }, 1_000)
-    onCleanup(() => window.clearInterval(timer))
-  },
-  { immediate: true },
-)
 const courseTabs = [
   { id: 'content', label: '课程内容' },
   { id: 'exercise', label: '练习与验收' },
+  { id: 'question', label: '提问' },
 ] as const
 type CourseTab = (typeof courseTabs)[number]['id']
-const courseTab = computed<CourseTab>(() =>
-  route.query.tab === 'exercise' ? 'exercise' : 'content',
+const courseTab = computed<CourseTab>(
+  () => courseTabs.find((item) => item.id === route.query.tab)?.id ?? 'content',
 )
+const questionExpanded = computed(() => courseTab.value === 'question')
+const questionPanelTarget = ref<HTMLElement | null>(null)
+type ReadingTab = Exclude<CourseTab, 'question'>
+let returnTab: ReadingTab = 'content'
+let scrollPositions: Partial<Record<ReadingTab, number>> = {}
+
+// 在 v-show 隐藏长正文前保存位置，否则浏览器会先把滚动距离截短。
+watch([courseTab, questionPanelTarget], async ([next, target], [previous, previousTarget]) => {
+  if (!target || (!previousTarget && next !== 'question')) return
+  if (previousTarget && previous !== 'question') {
+    scrollPositions[previous] = window.scrollY
+    returnTab = previous
+  }
+  questionPanelOpen.value = false
+  await nextTick()
+  const panel = document.getElementById(`course-panel-${next}`)
+  if (!panel || courseTab.value !== next) return
+  const top = window.scrollY + panel.getBoundingClientRect().top - courseHeaderHeight.value - 16
+  window.scrollTo({
+    top: next === 'question' ? top : (scrollPositions[next] ?? top),
+    behavior: 'instant',
+  })
+})
 watch(
   () => [task.data.value?.id, task.data.value?.course?.sections, courseTab.value] as const,
   async ([id, sections, tab]) => {
@@ -74,6 +74,8 @@ watch(
 )
 async function selectCourseTab(value: CourseTab) {
   await router.replace({ query: { ...route.query, tab: value }, hash: '' })
+  await nextTick()
+  document.getElementById(`course-tab-${value}`)?.focus({ preventScroll: true })
 }
 async function courseTabKey(event: KeyboardEvent) {
   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
@@ -87,10 +89,7 @@ async function courseTabKey(event: KeyboardEvent) {
       : event.key === 'End'
         ? courseTabs.length - 1
         : (index + (event.key === 'ArrowRight' ? 1 : -1) + courseTabs.length) % courseTabs.length
-  const next = courseTabs[nextIndex]!.id
-  await selectCourseTab(next)
-  await nextTick()
-  document.getElementById(`course-tab-${next}`)?.focus()
+  await selectCourseTab(courseTabs[nextIndex]!.id)
 }
 
 const courseHeader = ref<HTMLElement | null>(null)
@@ -116,6 +115,8 @@ function scrollToTop() {
 
 const queryClient = useQueryClient()
 watch(taskId, () => {
+  scrollPositions = {}
+  returnTab = 'content'
   questionSection.value = null
   questionSelection.value = ''
   questionPanelOpen.value = false
@@ -190,22 +191,24 @@ onBeforeUnmount(() => {
   questionMedia?.removeEventListener('change', updateQuestionMedia)
 })
 const questionPanelVisible = computed(
-  () => courseTab.value === 'content' && (desktopQuestionPanel.value || questionPanelOpen.value),
+  () =>
+    questionExpanded.value ||
+    (courseTab.value === 'content' && (desktopQuestionPanel.value || questionPanelOpen.value)),
 )
 
-function askAboutSection(section: CourseSection) {
+function askAboutSection(section: CourseSection | null) {
   questionSection.value = section
-  questionSelection.value = section.title
+  questionSelection.value = section?.title ?? ''
   selectionError.value = ''
-  questionPanelOpen.value = true
+  questionPanelOpen.value = !questionExpanded.value
 }
 
 function restoreCourseQuestion(input: AskCourseQuestionInput) {
   const section = task.data.value?.course?.sections?.find((item) => item.id === input.sectionId)
-  if (!section) return
-  questionSection.value = section
+  if (input.sectionId && !section) return
+  questionSection.value = section ?? null
   questionSelection.value = input.selectedText
-  questionPanelOpen.value = true
+  questionPanelOpen.value = courseTab.value === 'content'
 }
 
 const { showMessage } = useGlobalMessage()
@@ -343,13 +346,13 @@ function captureCourseSelection(
           v-if="task.data.value.type === 'COURSE' && task.data.value.course?.status === 'READY'"
           class="flex gap-2 border-b border-hairline pb-3"
           role="tablist"
-          aria-label="课程内容与练习"
+          aria-label="课程内容、练习与提问"
         >
           <button
             v-for="item in courseTabs"
             :id="`course-tab-${item.id}`"
             :key="item.id"
-            class="action-button aria-selected:border-ink aria-selected:bg-surface-elevated"
+            class="action-button whitespace-nowrap max-sm:flex-1 max-sm:px-2 max-sm:text-sm aria-selected:border-ink aria-selected:bg-surface-elevated"
             type="button"
             role="tab"
             :aria-selected="courseTab === item.id"
@@ -364,33 +367,23 @@ function captureCourseSelection(
       </div>
       <template v-if="task.data.value.type === 'COURSE'">
         <section
+          v-show="!questionExpanded || !task.data.value.course?.sections"
           class="my-6 border border-hairline-strong bg-surface-soft p-5"
           aria-label="课程准备状态"
         >
           <p class="text-body">{{ task.data.value.description }}</p>
-          <section
+          <AsyncStatePanel
             v-if="task.data.value.course?.status === 'GENERATING' && !readOnly"
-            class="mt-5 border border-hairline bg-surface-soft p-6 md:p-8"
-            aria-labelledby="course-generation-title"
+            class="mt-5"
+            loading
+            title="生成中"
+            description="课程讲解和练习会一起保存，完成后即可开始学习。"
           >
-            <h2 id="course-generation-title" class="text-section-title font-medium">
-              生成中<AnimatedEllipsis />
-            </h2>
-            <p class="mt-3 max-w-2xl text-reading text-body">
-              课程讲解和练习会一起保存，完成后即可开始学习。
-            </p>
-            <div
-              class="mt-6 h-1 overflow-hidden bg-hairline"
-              role="progressbar"
-              aria-label="课程正在生成，具体进度暂不可知"
-            >
-              <div class="course-generation-progress h-full w-1/3 bg-ink"></div>
-            </div>
-            <p class="mt-3 text-base text-muted" aria-hidden="true">
-              已等待 {{ courseGenerationElapsed }}
-            </p>
-            <p class="sr-only" role="status">课程正在生成，完成后即可开始学习。</p>
-          </section>
+            <GenerationProgress
+              label="课程正在生成，具体进度暂不可知"
+              :queued-at="task.data.value.course.generationQueuedAt"
+            />
+          </AsyncStatePanel>
           <div v-else-if="task.data.value.course?.status !== 'READY'" class="mt-5">
             <p class="text-body">
               {{
@@ -419,7 +412,10 @@ function captureCourseSelection(
           <p v-if="startError" class="mt-3 text-warning" role="alert">{{ startError }}</p>
         </section>
         <template v-if="task.data.value.course?.status === 'READY'">
-          <div v-if="task.data.value.state === 'READY' && !readOnly" class="my-6">
+          <div
+            v-if="task.data.value.state === 'READY' && !readOnly && !questionExpanded"
+            class="my-6"
+          >
             <button
               class="action-button border-ink"
               :disabled="start.isPending.value"
@@ -429,6 +425,15 @@ function captureCourseSelection(
             </button>
           </div>
           <div v-if="task.data.value.course.sections">
+            <div
+              v-show="questionExpanded"
+              id="course-panel-question"
+              ref="questionPanelTarget"
+              role="tabpanel"
+              aria-labelledby="course-tab-question"
+              tabindex="0"
+              class="mt-4 focus-visible:outline-2 focus-visible:outline-link"
+            />
             <div
               v-show="courseTab === 'content'"
               id="course-panel-content"
@@ -486,19 +491,25 @@ function captureCourseSelection(
                     </button>
                   </section>
                 </div>
-                <CourseQuestionPanel
-                  :key="task.data.value.id"
-                  :task-id="task.data.value.id"
-                  :section="questionSection"
-                  :selected-text="questionSelection"
-                  :open="questionPanelOpen"
-                  :visible="questionPanelVisible"
-                  :read-only="readOnly"
-                  :desktop-offset="courseHeaderHeight + 16"
-                  @open="questionPanelOpen = true"
-                  @close="questionPanelOpen = false"
-                  @restore="restoreCourseQuestion"
-                />
+                <Teleport defer to="#course-panel-question" :disabled="!questionExpanded">
+                  <CourseQuestionPanel
+                    :key="task.data.value.id"
+                    :task-id="task.data.value.id"
+                    :sections="task.data.value.course.sections"
+                    :section="questionSection"
+                    :selected-text="questionSelection"
+                    :open="questionPanelOpen"
+                    :expanded="questionExpanded"
+                    :visible="questionPanelVisible"
+                    :read-only="readOnly"
+                    :desktop-offset="courseHeaderHeight + 16"
+                    @open="questionPanelOpen = true"
+                    @close="questionPanelOpen = false"
+                    @toggle-expand="selectCourseTab(questionExpanded ? returnTab : 'question')"
+                    @select-section="askAboutSection"
+                    @restore="restoreCourseQuestion"
+                  />
+                </Teleport>
               </div>
             </div>
             <div
@@ -560,27 +571,3 @@ function captureCourseSelection(
     </article>
   </div>
 </template>
-
-<style scoped>
-.course-generation-progress {
-  animation: course-generation-progress 1.8s ease-in-out infinite;
-}
-
-@keyframes course-generation-progress {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(300%);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .course-generation-progress {
-    width: 100%;
-    opacity: 0.35;
-    animation: none;
-    transform: none;
-  }
-}
-</style>

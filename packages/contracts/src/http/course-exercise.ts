@@ -1,6 +1,10 @@
 import { z } from 'zod'
 
-import { courseReferenceIdSchema } from '../domain/course.js'
+import {
+  courseReferenceIdSchema,
+  followUpExerciseSchema,
+  followUpReferenceAnswerSchema,
+} from '../domain/course.js'
 import { entityIdSchema, isoDateTimeSchema } from '../shared/primitives.js'
 
 export const COURSE_EXERCISE_SUBMISSION_STATUSES = [
@@ -79,8 +83,22 @@ export const courseExerciseSubmissionSchema = z
   })
   .strict()
 export const courseExerciseSubmissionHistoryResponseSchema = z
-  .object({ submissions: z.array(courseExerciseSubmissionSchema).max(20) })
+  .object({
+    submissions: z.array(courseExerciseSubmissionSchema).max(20),
+    followUpReference: z
+      .union([
+        z.object({ answer: followUpReferenceAnswerSchema }).strict(),
+        z.object({ points: followUpExerciseSchema.shape.rubric }).strict(),
+      ])
+      .optional(),
+  })
   .strict()
+  .refine(
+    ({ submissions, followUpReference }) =>
+      !followUpReference ||
+      (submissions[0]?.status === 'SUCCEEDED' && submissions[0].report?.passed === true),
+    { message: 'A reference requires a passing submission', path: ['followUpReference'] },
+  )
 
 export type CourseExerciseSubmissionStatus = z.infer<typeof courseExerciseSubmissionStatusSchema>
 export type CourseExerciseAnswers = z.infer<typeof courseExerciseAnswersSchema>

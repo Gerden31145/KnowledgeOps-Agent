@@ -524,7 +524,6 @@ function errorMessage(error: unknown): string {
         </fieldset>
         <div class="border-t border-hairline pt-6 text-base text-body">
           <p>生成课程路线 → 学习课程内容 → 完成练习并获得针对性复习</p>
-          <p class="mt-2 text-muted">课程直接在站内学习，不需要绑定仓库或提交笔记。</p>
           <p v-if="!user" class="mt-2">可以先填写学习目标，登录后生成并保存计划。</p>
           <button
             class="action-button mt-5 border-ink"
@@ -616,14 +615,17 @@ function errorMessage(error: unknown): string {
       </AsyncStatePanel>
       <AsyncStatePanel
         v-else-if="runIsActive"
+        loading
         title="正在为你生成学习计划"
         description="你可以离开或刷新页面，回来后继续查看进度。"
       >
-        <template #actions
-          ><button class="action-button" @click="generationRun.refetch()">
-            刷新进度
-          </button></template
-        >
+        <GenerationProgress
+          label="学习计划正在生成，具体进度暂不可知"
+          :queued-at="generationRun.data.value?.queuedAt ?? null"
+        />
+        <template #actions>
+          <button class="action-button" @click="generationRun.refetch()">刷新进度</button>
+        </template>
       </AsyncStatePanel>
       <AsyncStatePanel
         v-else-if="generationRun.terminalFailure.value"

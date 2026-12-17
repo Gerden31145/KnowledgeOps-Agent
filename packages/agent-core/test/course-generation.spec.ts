@@ -6,6 +6,7 @@ import {
   type CourseGenerationPort,
 } from '../src/index.js'
 import {
+  legacyCourseLearningPackage,
   validCourseGenerationRequest,
   validCourseLearningPackage,
 } from './fixtures/course-generation.js'
@@ -24,6 +25,38 @@ describe('course learning package generation', () => {
     await expect(
       generateCourseCandidate({ generate: async () => invalid }, validCourseGenerationRequest),
     ).rejects.toBeInstanceOf(InvalidCourseGenerationOutputError)
+  })
+
+  it('requires a usable reference answer only for new exercise sets', async () => {
+    const legacy = { generate: async () => legacyCourseLearningPackage }
+    await expect(
+      generateCourseCandidate(legacy, validCourseGenerationRequest),
+    ).rejects.toBeInstanceOf(InvalidCourseGenerationOutputError)
+    const blank = structuredClone(validCourseLearningPackage)
+    await expect(
+      generateCourseCandidate(
+        {
+          generate: async () => ({
+            ...blank,
+            exercises: {
+              ...blank.exercises,
+              followUp: { ...blank.exercises.followUp, referenceAnswer: '   ' },
+            },
+          }),
+        },
+        validCourseGenerationRequest,
+      ),
+    ).rejects.toBeInstanceOf(InvalidCourseGenerationOutputError)
+    await expect(
+      generateCourseCandidate(legacy, {
+        ...validCourseGenerationRequest,
+        model: {
+          ...validCourseGenerationRequest.model,
+          promptVersion: 'course-generation-v2',
+          outputSchemaVersion: 'course-generation-output-v1',
+        },
+      }),
+    ).resolves.toEqual(legacyCourseLearningPackage)
   })
 
   it('rejects an invalid correct option or an incomplete exercise set', async () => {

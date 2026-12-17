@@ -1,7 +1,10 @@
 import {
+  COURSE_GENERATION_OUTPUT_SCHEMA_VERSION,
+  COURSE_GENERATION_PROMPT_VERSION,
   courseKnowledgePointSchema,
   courseLearningPackageSchema,
   entityIdSchema,
+  legacyCourseLearningPackageSchema,
   planGenerationModelSnapshotSchema,
 } from '@knowledgeops/contracts'
 import { z } from 'zod'
@@ -66,7 +69,22 @@ export class InvalidCourseGenerationOutputError extends Error {
 }
 
 export type CourseGenerationRequest = z.infer<typeof courseGenerationRequestSchema>
-export type CourseGenerationOutput = z.infer<typeof courseLearningPackageSchema>
+export type CourseGenerationOutput =
+  z.infer<typeof courseLearningPackageSchema> | z.infer<typeof legacyCourseLearningPackageSchema>
+
+export function courseGenerationSchemaFor(model: CourseGenerationRequest['model']) {
+  if (
+    ['course-generation-v3', COURSE_GENERATION_PROMPT_VERSION].includes(model.promptVersion) &&
+    model.outputSchemaVersion === COURSE_GENERATION_OUTPUT_SCHEMA_VERSION
+  )
+    return courseLearningPackageSchema
+  if (
+    ['course-generation-v1', 'course-generation-v2'].includes(model.promptVersion) &&
+    model.outputSchemaVersion === 'course-generation-output-v1'
+  )
+    return legacyCourseLearningPackageSchema
+  return null
+}
 
 export async function generateCourseCandidate(
   port: CourseGenerationPort,
@@ -75,10 +93,12 @@ export async function generateCourseCandidate(
 ): Promise<CourseGenerationOutput> {
   const parsedRequest = courseGenerationRequestSchema.safeParse(request)
   if (!parsedRequest.success) throw new InvalidCourseGenerationRequestError()
+  const schema = courseGenerationSchemaFor(parsedRequest.data.model)
+  if (!schema) throw new InvalidCourseGenerationRequestError()
 
   const response = unwrapModelCallResponse(await port.generate(parsedRequest.data, options))
   options?.onUsage?.(response.usage)
-  const parsedCandidate = courseLearningPackageSchema.safeParse(response.candidate)
+  const parsedCandidate = schema.safeParse(response.candidate)
   if (!parsedCandidate.success) throw new InvalidCourseGenerationOutputError()
 
   const knowledgePointIds = new Set(

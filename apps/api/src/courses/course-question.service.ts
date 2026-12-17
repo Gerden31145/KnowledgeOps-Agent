@@ -65,12 +65,17 @@ export class CourseQuestionService {
         if (!course || !version) throw new CourseQuestionNotFoundError()
         const content = courseContentSchema.safeParse(version.content)
         if (!content.success) throw new CourseQuestionConflictError('课程内容结构已变化')
-        const section = content.data.sections.find((item) => item.id === input.sectionId)
-        if (
-          !section ||
-          !normalizeSelection(sectionText(section)).includes(normalizeSelection(input.selectedText))
-        )
-          throw new CourseQuestionConflictError('选中文字不属于当前课程区块')
+        if (input.sectionId !== '' || input.selectedText !== '') {
+          const section = content.data.sections.find((item) => item.id === input.sectionId)
+          const selection = normalizeSelection(input.selectedText)
+          if (
+            !section ||
+            !selection ||
+            !normalizeSelection(sectionText(section)).includes(selection)
+          ) {
+            throw new CourseQuestionConflictError('选中文字不属于当前课程区块')
+          }
+        }
 
         const pricing = readPlanGenerationModelPricing(
           this.models,

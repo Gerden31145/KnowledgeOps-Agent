@@ -3,6 +3,7 @@ withDefaults(
   defineProps<{
     description: string
     eyebrow?: string
+    loading?: boolean
     title: string
     tone?: 'default' | 'warning'
   }>(),
@@ -26,10 +27,9 @@ withDefaults(
     >
       {{ eyebrow }}
     </p>
-    <h2 class="text-section-title font-medium">
-      {{ title }}
-    </h2>
+    <h2 class="text-section-title font-medium">{{ title }}<AnimatedEllipsis v-if="loading" /></h2>
     <p class="mt-3 max-w-2xl text-reading text-body">{{ description }}</p>
+    <slot />
     <div v-if="$slots.actions" class="mt-8 flex flex-wrap gap-3">
       <slot name="actions" />
     </div>

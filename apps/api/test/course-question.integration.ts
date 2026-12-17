@@ -1,3 +1,4 @@
+import { buildCourseExerciseReport } from '@knowledgeops/agent-core'
 import type { AskCourseQuestionInput, SubmitCourseExerciseInput } from '@knowledgeops/contracts'
 import { createDatabaseClient } from '@knowledgeops/database'
 import { randomUUID } from 'node:crypto'
@@ -312,6 +313,32 @@ describe('M7 selected-text course question acceptance', () => {
         data: { status: 'SUCCEEDED', completedAt: new Date() },
       })
       await expect(service.active(userId, taskId)).resolves.toBeNull()
+    } finally {
+      await cleanup(userId)
+    }
+  })
+
+  it('requires both the owner’s passing report and a passed task before showing the reference', async () => {
+    const { userId, taskId } = await createReadyCourse()
+    try {
+      const service = new CourseExerciseService(database)
+      const command = { ...exerciseInput(), followUpAnswer: '' }
+      const accepted = await service.submit(userId, taskId, command)
+      const report = buildCourseExerciseReport(validCourseLearningPackage.exercises, command, null)
+      await database.courseExerciseSubmission.update({
+        where: { id: accepted.id },
+        data: { status: 'SUCCEEDED', report, completedAt: new Date() },
+      })
+      expect(await service.history(userId, taskId)).not.toHaveProperty('followUpReference')
+      await database.task.update({ where: { id: taskId }, data: { state: 'PASSED' } })
+      const answer = validCourseLearningPackage.exercises.followUp.referenceAnswer
+      expect((await service.history(userId, taskId)).followUpReference).toEqual({ answer })
+      await expect(service.history(randomUUID(), taskId)).rejects.toBeInstanceOf(
+        CourseExerciseNotFoundError,
+      )
+      const detail = await new PlanRepository(database).findTaskDetailForUser(taskId, userId)
+      expect(JSON.stringify(detail)).not.toContain(answer)
+      expect(JSON.stringify(await service.submit(userId, taskId, command))).not.toContain(answer)
     } finally {
       await cleanup(userId)
     }

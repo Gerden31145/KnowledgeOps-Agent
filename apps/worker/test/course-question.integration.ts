@@ -7,7 +7,10 @@ import { createDatabaseClient } from '@knowledgeops/database'
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import { validCourseLearningPackage } from '../../../packages/agent-core/test/fixtures/course-generation.js'
+import {
+  legacyCourseLearningPackage,
+  validCourseLearningPackage,
+} from '../../../packages/agent-core/test/fixtures/course-generation.js'
 import { CourseQuestionService } from '../../api/src/courses/course-question.service.js'
 import { CourseExerciseService } from '../../api/src/courses/course-exercise.service.js'
 import { CourseExerciseExecutionRepository } from '../src/course-exercise/course-exercise-execution.repository.js'
@@ -30,7 +33,9 @@ const CURRENT_MODELS = [
   },
 ]
 
-async function createReadyCourse() {
+async function createReadyCourse(
+  learningPackage: typeof legacyCourseLearningPackage = validCourseLearningPackage,
+) {
   const userId = randomUUID()
   const goalId = randomUUID()
   const planRunId = randomUUID()
@@ -124,8 +129,8 @@ async function createReadyCourse() {
       course: { connect: { taskId } },
       generationRun: { connect: { id: courseRunId } },
       version: 1,
-      content: { sections: validCourseLearningPackage.sections },
-      exerciseSet: { create: { body: validCourseLearningPackage.exercises } },
+      content: { sections: learningPackage.sections },
+      exerciseSet: { create: { body: learningPackage.exercises } },
     },
   })
   return { userId, taskId }
@@ -249,6 +254,35 @@ describe('M7 queued course question execution', () => {
       expect(JSON.stringify(contexts[0])).not.toContain('correctOptionId')
       expect(JSON.stringify(contexts[0])).not.toContain('rubric')
       expect(JSON.stringify(contexts[0])).not.toContain('exercises')
+    } finally {
+      await cleanup(userId)
+    }
+  })
+
+  it('keeps previous answers without attaching a section to a general follow-up', async () => {
+    const { userId, taskId } = await createReadyCourse()
+    try {
+      const service = new CourseQuestionService(database, () => new Date(), CURRENT_MODELS)
+      const contexts: CourseQuestionRequest[] = []
+      const worker = processor(async (request) => {
+        contexts.push(request)
+        return { answer: '微任务先执行。' }
+      })
+      const first = await service.ask(userId, taskId, input())
+      await worker.process({ questionId: first.id })
+      const command = { ...input(), sectionId: '', selectedText: '', question: '为什么呢？' }
+      const next = await service.ask(userId, taskId, command)
+      await expect(worker.process({ questionId: next.id })).resolves.toMatchObject({
+        status: 'SUCCEEDED',
+      })
+      expect(contexts[1]).toMatchObject({
+        section: null,
+        selectedText: null,
+        question: command.question,
+        history: [{ question: first.question, answer: '微任务先执行。' }],
+      })
+      await expect(service.ask(userId, taskId, command)).resolves.toMatchObject({ id: next.id })
+      expect((await service.history(userId, taskId)).questions).toHaveLength(2)
     } finally {
       await cleanup(userId)
     }
@@ -438,6 +472,7 @@ describe('M7 queued course question execution', () => {
         ...exerciseInput(0, 3),
         followUpAnswer: '',
       })
+      expect(await exercises.history(userId, taskId)).not.toHaveProperty('followUpReference')
       const verify = vi.fn()
       const worker = new CourseExerciseJobProcessor(
         new CourseExerciseExecutionRepository(database),
@@ -449,6 +484,9 @@ describe('M7 queued course question execution', () => {
       })
       expect(verify).not.toHaveBeenCalled()
       await expect(exercises.history(userId, taskId)).resolves.toMatchObject({
+        followUpReference: {
+          answer: validCourseLearningPackage.exercises.followUp.referenceAnswer,
+        },
         submissions: [
           {
             answers: { followUpAnswer: '' },
@@ -498,6 +536,15 @@ describe('M7 queued course question execution', () => {
         status: 'SUCCEEDED',
       })
       expect(verify).toHaveBeenCalledOnce()
+      expect(verify).toHaveBeenCalledWith(
+        expect.objectContaining({ question: legacyCourseLearningPackage.exercises.followUp }),
+        expect.any(Object),
+      )
+      expect(
+        (await new CourseExerciseService(database).history(userId, taskId)).followUpReference,
+      ).toEqual({
+        answer: validCourseLearningPackage.exercises.followUp.referenceAnswer,
+      })
       expect(
         await database.courseExerciseSubmission.findUniqueOrThrow({
           where: { id: submitted.id },
@@ -531,6 +578,7 @@ describe('M7 queued course question execution', () => {
       )
       const first = await exercises.submit(userId, taskId, exerciseInput(0, 2))
       await exerciseProcessor().process({ submissionId: first.id })
+      expect(await exercises.history(userId, taskId)).not.toHaveProperty('followUpReference')
       expect(
         await database.courseExerciseSubmission.findUniqueOrThrow({ where: { id: first.id } }),
       ).toMatchObject({
@@ -563,6 +611,9 @@ describe('M7 queued course question execution', () => {
 
       const retry = await exercises.submit(userId, taskId, exerciseInput(1, 4))
       await exerciseProcessor().process({ submissionId: retry.id })
+      expect((await exercises.history(userId, taskId)).followUpReference).toEqual({
+        answer: validCourseLearningPackage.exercises.followUp.referenceAnswer,
+      })
       expect(await database.task.findUniqueOrThrow({ where: { id: taskId } })).toMatchObject({
         state: 'PASSED',
         version: 2,
@@ -696,7 +747,7 @@ describe('M7 queued course question execution', () => {
   })
 
   it('keeps legacy exercise reports readable without inventing knowledge mappings', async () => {
-    const { userId, taskId } = await createReadyCourse()
+    const { userId, taskId } = await createReadyCourse(legacyCourseLearningPackage)
     try {
       await database.knowledgePoint.deleteMany({ where: { plan: { goal: { userId } } } })
       const exercises = new CourseExerciseService(
@@ -713,6 +764,7 @@ describe('M7 queued course question execution', () => {
       ).toMatchObject({ status: 'SUCCEEDED', report: { followUp: { outcome: 'PASSED' } } })
       await expect(exercises.history(userId, taskId)).resolves.toMatchObject({
         submissions: [{ id: accepted.id, status: 'SUCCEEDED' }],
+        followUpReference: { points: legacyCourseLearningPackage.exercises.followUp.rubric },
       })
       expect(
         await database.courseKnowledgeEvidence.count({ where: { submissionId: accepted.id } }),

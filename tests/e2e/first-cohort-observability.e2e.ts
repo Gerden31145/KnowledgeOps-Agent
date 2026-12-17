@@ -202,10 +202,17 @@ test('V04 访客到首课通过的失败恢复、第二份计划隔离和四类�
     })
     await expect(page.getByText('开放追问：需要修正', { exact: true })).toBeVisible()
     await expect(page.getByText('补充当前任务、微任务与渲染的顺序。')).toBeVisible()
+    await expect(page.getByText(privateAnswer, { exact: true })).toBeVisible()
+    const reference = page.getByText(
+      validCourseLearningPackage.exercises.followUp.referenceAnswer,
+      { exact: true },
+    )
+    await expect(reference).toBeVisible()
 
     await page.reload()
     await expect(page.getByText('选择题 3/4 · 课程通过', { exact: true })).toBeVisible()
     await expect(page.getByText('回答缺少关键调度顺序。')).toBeVisible()
+    await expect(reference).toBeVisible()
     const viewedEvent = page.waitForResponse(
       (response) =>
         response.url() === `${apiOrigin}/product-events` &&

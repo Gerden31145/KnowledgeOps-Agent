@@ -3,7 +3,6 @@ import {
   courseFollowUpEvaluationSchema,
   courseSectionSchema,
   exerciseSetBodySchema,
-  followUpExerciseSchema,
   multipleChoiceAnswerSchema,
   type CourseExerciseAnswers,
   type CourseExerciseReport,
@@ -40,7 +39,10 @@ export const courseFollowUpVerificationRequestSchema = z
         sections: z.array(courseSectionSchema).min(3).max(6),
       })
       .strict(),
-    question: followUpExerciseSchema,
+    // 点评沿用题干和评分要点，不把尚未解锁的参考答案发给模型。
+    question: exerciseSetBodySchema.shape.followUp.transform(
+      ({ id, knowledgePointIds, prompt, rubric }) => ({ id, knowledgePointIds, prompt, rubric }),
+    ),
     answer: z.string().min(2).max(8_000),
   })
   .strict()

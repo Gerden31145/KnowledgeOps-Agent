@@ -105,6 +105,18 @@ test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需�
   await expandedToc.click()
   await page.setViewportSize({ width: 1280, height: 720 })
 
+  const questionInput = page.getByLabel('你的问题', { exact: true })
+  const sectionPicker = page.getByRole('combobox', { name: '提问章节' })
+  await questionInput.click()
+  await expect(questionInput).toBeFocused()
+  await expect(sectionPicker).toHaveValue('')
+  await questionInput.fill('可以直接提问吗？')
+  await sectionPicker.selectOption({ index: 1 })
+  await sectionPicker.selectOption({ index: 0 })
+  await expect(questionInput).toHaveValue('可以直接提问吗？')
+  await expect(page.getByRole('button', { name: '发送问题', exact: true })).toBeEnabled()
+  await questionInput.clear()
+
   const explanation = page
     .getByRole('heading', { name: '任务与调用栈', exact: true })
     .locator('..')
@@ -119,10 +131,42 @@ test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需�
     element.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
   })
   await expect(page.getByText('任务与调用栈 · 选中原文', { exact: true })).toBeVisible()
-  await page.getByLabel('深入原理', { exact: false }).check()
-  await page.getByLabel('你的问题', { exact: true }).fill('为什么这里不会阻塞下一次渲染？')
+  const depthButton = page.getByRole('button', { name: /回答深度/ })
+  await expect(depthButton).toContainText('情境理解')
+  await depthButton.click()
+  const depth = page.getByRole('slider', { name: '回答深度' })
+  await expect(depth).toBeFocused()
+  await depth.press('ArrowRight')
+  await expect(depth).toHaveAttribute('aria-valuetext', '深入原理')
+  await depth.press('Escape')
+  await expect(depthButton).toBeFocused()
+  await expect(depth).toBeHidden()
+  await questionInput.fill('为什么这里不会阻塞下一次渲染？')
+  const questionTab = page.getByRole('tab', { name: '提问', exact: true })
+  const expand = page.getByRole('button', { name: '展开提问面板' })
+  const shrink = page.getByRole('button', { name: '缩小提问面板' })
+  await page.getByRole('heading', { name: '渲染与下一次任务', exact: true }).evaluate((heading) => {
+    heading.scrollIntoView({ behavior: 'instant', block: 'center' })
+  })
+  const readingPosition = await page.evaluate(() => window.scrollY)
+  expect(readingPosition).toBeGreaterThan(0)
+  await expand.click()
+  await expect(questionTab).toHaveAttribute('aria-selected', 'true')
+  await expect(page.locator('#course-panel-content')).toBeHidden()
+  await expect(page.locator('#course-panel-question textarea')).toHaveValue(
+    '为什么这里不会阻塞下一次渲染？',
+  )
+  await shrink.click()
+  await expect(expand).toBeVisible()
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(readingPosition)
+  await expect(depthButton).toContainText('深入原理')
+  await questionInput.focus()
+  await questionInput.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
+  await questionInput.press('Control+Enter')
+  await page.keyboard.insertText('请举例说明。')
+  await expect(questionInput).toHaveValue('为什么这里不会阻塞下一次渲染？\n请举例说明。')
   f.questionUpstream.state.failNext = true
-  await page.getByRole('button', { name: '发送问题', exact: true }).click()
+  await questionInput.press('Enter')
   await expect(page.getByText('本次回答未完成，可以重新提问。', { exact: true })).toBeVisible({
     timeout: 15_000,
   })
@@ -212,6 +256,10 @@ test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需�
     exact: true,
   })
   await expect(followUp).toHaveAccessibleDescription('开放追问（选做）')
+  const reference = page.getByText(validCourseLearningPackage.exercises.followUp.referenceAnswer, {
+    exact: true,
+  })
+  await expect(reference).toHaveCount(0)
   await page.getByRole('button', { name: '提交练习', exact: true }).click()
   await expect(page.getByText('请完成全部 4 道选择题。')).toBeVisible()
   await answerChoices(2)
@@ -220,6 +268,9 @@ test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需�
   await expect(contentTab).toBeFocused()
   await expect(page.getByRole('heading', { name: '任务与调用栈', exact: true })).toBeVisible()
   await contentTab.press('End')
+  await expect(questionTab).toBeFocused()
+  await questionTab.press('ArrowLeft')
+  await expect(exerciseTab).toBeFocused()
   await expect(
     page.getByLabel(validCourseLearningPackage.exercises.followUp.prompt, { exact: true }),
   ).toHaveValue('Vue 更新在当前任务中排队，微任务清空后才进入后续 setTimeout 与渲染调度。')
@@ -238,6 +289,10 @@ test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需�
     timeout: 15_000,
   })
   await expect(page.getByText('开放追问：需要修正', { exact: true })).toBeVisible()
+  await expect(reference).toHaveCount(0)
+  expect(f.questionUpstream.calls.at(-1)?.body).not.toContain(
+    validCourseLearningPackage.exercises.followUp.referenceAnswer,
+  )
   expect(await f.database.task.findUniqueOrThrow({ where: { id: next.id } })).toMatchObject({
     state: 'BLOCKED',
   })
@@ -253,6 +308,15 @@ test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需�
   await expect(submitExercise).toBeFocused()
   expect((await submitExercise.boundingBox())!.height).toBeGreaterThanOrEqual(44)
   await expect(page.getByText('开放追问（选做）', { exact: true })).toBeVisible()
+  const skip = page.getByRole('checkbox', { name: '跳过本题', exact: true })
+  await followUp.fill('这段草稿不应提交')
+  await skip.focus()
+  await skip.press('Space')
+  await expect(followUp).toBeHidden()
+  await skip.uncheck()
+  await expect(followUp).toHaveValue('这段草稿不应提交')
+  await skip.check()
+  await expect(reference).toHaveCount(0)
   await page.route(
     '**/exercise-submissions/active',
     async (route) => {
@@ -273,6 +337,8 @@ test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需�
     timeout: 15_000,
   })
   await expect(page.getByText('开放追问：已跳过。')).toBeVisible()
+  await expect(reference).toBeVisible()
+  await expect(page.getByText('这段草稿不应提交')).toHaveCount(0)
   expect(f.questionUpstream.calls).toHaveLength(callsBeforeSkip)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
@@ -287,6 +353,7 @@ test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需�
   await page.reload()
   await expect(page.getByText('选择题 4/4 · 课程通过', { exact: true })).toBeVisible()
   await expect(page.getByText('开放追问：已跳过。')).toBeVisible()
+  await expect(reference).toBeVisible()
 
   const saved = await f.database.course.findUniqueOrThrow({
     where: { taskId: course.id },

@@ -116,8 +116,11 @@ export class CourseQuestionExecutionRepository {
       let request: CourseQuestionRequest
       try {
         const content = courseContentSchema.parse(question.courseVersion.content)
-        const section = content.sections.find((item) => item.id === question.sectionId)
-        if (!section) throw new Error('Course question section no longer exists')
+        const section =
+          question.sectionId === ''
+            ? null
+            : content.sections.find((item) => item.id === question.sectionId)
+        if (section === undefined) throw new Error('Course question section no longer exists')
         const history = await tx.courseQuestion.findMany({
           where: {
             courseVersionId: question.courseVersionId,
@@ -141,7 +144,7 @@ export class CourseQuestionExecutionRepository {
             description: question.courseVersion.course.task.description,
           },
           section,
-          selectedText: question.selectedText,
+          selectedText: question.selectedText || null,
           question: question.question,
           depth: question.depth,
           history: history

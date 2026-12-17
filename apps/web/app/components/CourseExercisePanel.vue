@@ -27,6 +27,7 @@ const queryClient = useQueryClient()
 const user = useSessionUser()
 const selected = ref<Record<string, string>>({})
 const followUpAnswer = ref('')
+const skipFollowUp = ref(false)
 const retrying = ref(false)
 const lastAttempt = ref<SubmitCourseExerciseInput | null>(null)
 const storageIssue = ref('')
@@ -44,6 +45,9 @@ const history = useQuery({
   refetchIntervalInBackground: false,
 })
 const latest = computed(() => history.data.value?.submissions[0] ?? null)
+const followUpReference = computed(() =>
+  latest.value?.report?.passed ? history.data.value?.followUpReference : undefined,
+)
 const active = computed(
   () => latest.value?.status === 'QUEUED' || latest.value?.status === 'RUNNING',
 )
@@ -125,11 +129,13 @@ function restoreAnswers(submission: CourseExerciseSubmission) {
     submission.answers.multipleChoiceAnswers.map((answer) => [answer.questionId, answer.optionId]),
   )
   followUpAnswer.value = submission.answers.followUpAnswer
+  skipFollowUp.value = !submission.answers.followUpAnswer
 }
 
 function retry() {
   selected.value = {}
   followUpAnswer.value = ''
+  skipFollowUp.value = false
   retrying.value = true
   validationIssue.value = ''
   submit.reset()
@@ -144,7 +150,7 @@ async function submitAnswers() {
       questionId: question.id,
       optionId: selected.value[question.id] ?? '',
     })),
-    followUpAnswer: followUpAnswer.value.trim(),
+    followUpAnswer: skipFollowUp.value ? '' : followUpAnswer.value.trim(),
   }
   if (inputWithoutId.multipleChoiceAnswers.some((answer) => !answer.optionId)) {
     validationIssue.value = '请完成全部 4 道选择题。'
@@ -228,6 +234,7 @@ onMounted(() => {
       restored.multipleChoiceAnswers.map((answer) => [answer.questionId, answer.optionId]),
     )
     followUpAnswer.value = restored.followUpAnswer
+    skipFollowUp.value = !restored.followUpAnswer
     retrying.value = true
   } catch {
     lastAttempt.value = null
@@ -244,7 +251,8 @@ onMounted(() => {
     <p class="font-mono text-caption tracking-label text-muted uppercase">COURSE PRACTICE</p>
     <h2 id="exercise-title" class="mt-2 text-section-title font-medium">练习与验收</h2>
     <p class="mt-2 text-base text-body">
-      4 道选择题必答，至少答对 3 道即可通过。开放追问选做，AI 点评不影响验收结果。
+      4 道选择题必答，至少答对 3 道即可通过。开放追问选做，AI
+      点评不影响验收。即使跳过，通过课程后也能查看参考答案。
     </p>
 
     <p v-if="history.isPending.value" class="mt-5 text-base text-muted">正在恢复练习记录…</p>
@@ -282,25 +290,49 @@ onMounted(() => {
         </p>
         <div class="mt-4 space-y-4">
           <article
-            v-for="result in latest.report.multipleChoice"
-            :key="result.questionId"
-            class="border-t border-hairline pt-3"
+            v-for="(result, index) in latest.report.multipleChoice"
+            :key="`${latest.id}:${result.questionId}`"
+            class="border-t border-hairline pt-4 wrap-anywhere"
           >
-            <p class="text-base text-body">
+            <h3 class="text-base font-medium text-ink">
+              {{ index + 1 }}.
               {{
                 exercises.multipleChoice.find((question) => question.id === result.questionId)
                   ?.prompt
               }}
-            </p>
-            <p class="mt-1 text-sm" :class="result.correct ? 'text-ink' : 'text-warning'">
+            </h3>
+            <p
+              class="mt-2 text-base font-medium"
+              :class="result.correct ? 'text-success' : 'text-error'"
+            >
               {{ result.correct ? '回答正确' : '回答错误' }}：{{
                 optionText(result.questionId, result.selectedOptionId)
               }}
             </p>
-            <p class="mt-1 text-sm text-muted">解析：{{ result.explanation }}</p>
+            <details class="group mt-2">
+              <summary
+                class="min-h-11 w-fit cursor-pointer py-3 text-sm text-link focus-visible:outline-2 focus-visible:outline-link"
+              >
+                <span class="sr-only">第 {{ index + 1 }} 题</span>
+                <span class="group-open:hidden">查看解析</span>
+                <span class="hidden group-open:inline">收起解析</span>
+              </summary>
+              <p class="whitespace-pre-line text-base leading-7 text-body">
+                {{ result.explanation }}
+              </p>
+            </details>
           </article>
         </div>
-        <div v-if="latest.report.followUp" class="mt-5 border-t border-hairline pt-4">
+        <div class="mt-5 border-t border-hairline pt-4">
+          <p class="text-base font-medium text-ink">{{ exercises.followUp.prompt }}</p>
+          <template v-if="latest.answers.followUpAnswer">
+            <h3 class="mt-4 text-base font-medium text-ink">你的回答</h3>
+            <p class="mt-2 whitespace-pre-wrap wrap-anywhere text-base text-body">
+              {{ latest.answers.followUpAnswer }}
+            </p>
+          </template>
+        </div>
+        <div v-if="latest.report.followUp" class="mt-4">
           <p class="text-base font-medium text-ink">
             开放追问：{{ outcomeLabel(latest.report.followUp.outcome) }}
           </p>
@@ -316,11 +348,24 @@ onMounted(() => {
             </li>
           </ul>
         </div>
-        <p v-else class="mt-5 border-t border-hairline pt-4 text-base text-muted">
+        <p v-else class="mt-2 text-base text-muted">
           {{
             latest.answers.followUpAnswer ? '开放追问：暂时无法生成点评。' : '开放追问：已跳过。'
           }}
         </p>
+        <div v-if="followUpReference" class="mt-5 border-t border-hairline pt-4">
+          <template v-if="'answer' in followUpReference">
+            <h3 class="text-base font-medium text-ink">参考答案</h3>
+            <CourseRichText :text="followUpReference.answer" class="mt-2 wrap-anywhere text-base" />
+          </template>
+          <template v-else>
+            <h3 class="text-base font-medium text-ink">参考要点</h3>
+            <p class="mt-1 text-sm text-muted">这道旧版练习仅保存了作答要点。</p>
+            <ul class="mt-2 list-disc pl-5 text-base text-body">
+              <li v-for="(point, index) in followUpReference.points" :key="index">{{ point }}</li>
+            </ul>
+          </template>
+        </div>
         <button
           v-if="!readOnly && !latest.report.passed"
           class="action-button mt-5 border-ink"
@@ -355,17 +400,33 @@ onMounted(() => {
             <span>{{ option.text }}</span>
           </label>
         </fieldset>
-        <p id="follow-up-hint" class="mt-4 text-sm text-muted">开放追问（选做）</p>
-        <label class="mt-1 block">
-          <span class="text-base font-medium text-ink">{{ exercises.followUp.prompt }}</span>
-          <textarea
-            v-model="followUpAnswer"
-            aria-describedby="follow-up-hint"
-            class="mt-2 min-h-32 w-full resize-y border border-hairline-strong bg-transparent p-3 text-base text-ink outline-none focus:border-link"
-            maxlength="8000"
-            :disabled="submit.isPending.value"
-          />
-        </label>
+        <div class="mt-4 flex flex-wrap items-center justify-between gap-x-4">
+          <p id="follow-up-hint" class="text-sm text-muted">开放追问（选做）</p>
+          <label class="flex min-h-11 cursor-pointer items-center gap-2 text-base text-body">
+            <input
+              v-model="skipFollowUp"
+              type="checkbox"
+              :disabled="submit.isPending.value"
+              @change="validationIssue = ''"
+            />
+            跳过本题
+          </label>
+        </div>
+        <label for="follow-up-answer" class="mt-1 block text-base font-medium text-ink">{{
+          exercises.followUp.prompt
+        }}</label>
+        <p v-if="skipFollowUp" class="mt-2 text-sm text-muted">
+          本次只提交选择题。取消勾选可继续作答。
+        </p>
+        <textarea
+          v-show="!skipFollowUp"
+          id="follow-up-answer"
+          v-model="followUpAnswer"
+          aria-describedby="follow-up-hint"
+          class="mt-2 min-h-32 w-full resize-y border border-hairline-strong bg-transparent p-3 text-base text-ink outline-none focus:border-link"
+          maxlength="8000"
+          :disabled="skipFollowUp || submit.isPending.value"
+        />
         <p v-if="storageIssue" class="mt-2 text-sm text-warning" role="alert">{{ storageIssue }}</p>
         <p
           v-if="validationIssue || submit.error.value"

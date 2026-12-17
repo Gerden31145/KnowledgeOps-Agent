@@ -68,6 +68,12 @@ L02 工程证据（2026-11-11 初验，2026-11-14 最终回归）：新增迁移
 
 用户确认将站内课程的开放追问改为选做。新提交的 4 道单选必答，答对至少 3 道即可通过。已答追问保留 AI 点评和建议，首次有效报告仍按 L04 规则计入已有点评。未答不调用模型，点评服务失败时仍生成选择题报告，两种情况都不为追问记零分。模型用量报表排除跳过的点评，实际调用失败仍按失败计数。已保存的报告、画像和下方历史验收记录保持原样。
 
+同日补充参考答案与显式跳过。课程生成提示词 v3 搭配输出 v2，随题生成并保存参考答案。旧 v1/v2 提示词继续使用输出 v1。勾选跳过不提交草稿，取消可继续编辑。练习记录接口复核本人、最新练习集、通过报告与 Task PASSED 后才返回答案。旧题通过后仅展示已有参考要点。参考答案不参与点评、验收或画像计分。
+
+### 课程代码高亮扩展（2026-12-17）
+
+课程正文和开放追问参考答案按需加载 Java、Go、Rust、Python、SQL、React（JSX/TSX）和 Vue 语法。新课程使用提示词 v4，继续搭配输出 v2。已排队的 v1 至 v3 任务保留各自的提示词与输出版本。已有课程按原代码围栏的语言标记展示，无需重新生成。
+
 ### L03 练习与混合验收（2026-11-14）
 
 按既有 M7 授权启动，无新增手写。IN：Task 详情只下发公开题干/选项；用户一次提交 4 道单选和 1 道开放追问，API 校验本人 ACTIVE Plan、IN_PROGRESS Task、最新 ExerciseSet、答案归属与 expectedTaskVersion，原子保存 CourseExerciseSubmission + Outbox 并返回 202。Worker 程序判单选，Agent 只按课程内容与固定 Rubric 评开放题；至少 3/4 且追问 PASSED 才通过。报告、重答、历史恢复、执行版本/deadline、超时清扫和依赖解锁均在范围内。OUT：画像、SSE、流式输出、生产发布和邮箱登录。
@@ -823,7 +829,7 @@ flowchart LR
     Worker -->|M7/L01：只生成 COURSE 路线、稳定知识点与 DAG；非法或旧类型输出拒绝| DB
     API -->|M7/L01：确认计划；首课 READY、CourseGenerationRun 与 Outbox 同事务| DB
     DB -->|M7/L01：课程生成待办；重复确认复用终态/已有运行| Dispatcher
-    Worker -->|M7/L01：按冻结课程、目标和模型生成结构化正文 + 4 单选 + 1 追问；模型调用在事务外| CoursePackage[课程学习包候选]
+    Worker -->|M7/L01：按冻结课程、目标和模型生成正文、4 单选、1 追问及参考答案，模型调用在事务外| CoursePackage[课程学习包候选]
     CoursePackage -->|结构、题目选项和知识点引用全部合法；任一项失败不发布半份课程| CourseFinalizer[核对 Run 版本与 deadline]
     CourseFinalizer -->|CourseVersion + ExerciseSet + Run SUCCEEDED + Course READY 原子落库；重复/迟到结果跳过| DB
     CourseFinalizer -->|失败/超时只记 Course FAILED 与 Run 终态；Task 保持 READY，可关联重试| DB
@@ -841,7 +847,7 @@ flowchart LR
     Dispatcher -->|submissionId 去重| CourseExerciseWorker[程序判单选，Agent 仅点评已答追问]
     CourseExerciseWorker -->|单选至少答对 3/4 即通过，跳过或点评失败均不计追问证据| DB
     CourseExerciseWorker -->|执行版本/Task 版本/deadline 围栏；通过才解锁同计划依赖| DB
-    DB -->|M7/L03：活动提交轮询；报告/重答/刷新恢复| Web
+    DB -->|M7/L03：活动提交轮询、报告、重答与刷新恢复，仅本人通过后返回参考答案| Web
 ```
 
 Dispatcher 和消费者目前同在 `apps/worker` 进程中，图按职责拆开。C1 成功写回箭头已通过正常图、回滚、终态/版本/deadline 跳过及同 Run 并发验收、Review 与短复述，并随 C1 独立提交。2026-09-08 R03 已观察浏览器真实 GLM 生成与刷新恢复、失败保留目标且没有 Plan、关联新 Run 重试成功、确认计划与开始任务；两个入口导读获用户确认，短复述通过，校准 Run/Outbox 提交先于 202、Dispatcher 后续投递及刷新可能读到运行中快照。GitHub/验收/SSE 后续只补本次变化，不把目标架构说成已实现。

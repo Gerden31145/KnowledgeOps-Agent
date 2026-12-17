@@ -80,6 +80,7 @@ export {
   courseStatusSchema,
   exerciseSetBodySchema,
   followUpExerciseSchema,
+  legacyCourseLearningPackageSchema,
   multipleChoiceQuestionSchema,
   publicExerciseSetSchema,
   publicMultipleChoiceQuestionSchema,

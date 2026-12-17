@@ -15,14 +15,27 @@ import { isTransientReadError } from '../lib/verification-polling'
 
 const props = defineProps<{
   taskId: string
+  sections: CourseSection[]
   section: CourseSection | null
   selectedText: string
   open: boolean
+  expanded: boolean
   visible: boolean
   readOnly?: boolean
   desktopOffset: number
 }>()
-const emit = defineEmits<{ close: []; open: []; restore: [AskCourseQuestionInput] }>()
+const emit = defineEmits<{
+  close: []
+  open: []
+  toggleExpand: []
+  selectSection: [CourseSection | null]
+  restore: [AskCourseQuestionInput]
+}>()
+
+function selectSection(event: Event) {
+  const id = (event.target as HTMLSelectElement).value
+  emit('selectSection', props.sections.find((item) => item.id === id) ?? null)
+}
 
 const api = useCourseApi()
 const queryClient = useQueryClient()
@@ -32,6 +45,9 @@ const historyElement = ref<HTMLElement | null>(null)
 const questionInput = ref<HTMLTextAreaElement | null>(null)
 const draft = ref('')
 const depth = ref<CourseQuestionDepth>('CONTEXTUAL')
+const depthOpen = ref(false)
+const depthButton = ref<HTMLButtonElement | null>(null)
+const depthSlider = ref<HTMLInputElement | null>(null)
 const lastAttempt = ref<AskCourseQuestionInput | null>(null)
 const storageIssue = ref('')
 const depths: { id: CourseQuestionDepth; label: string; description: string }[] = [
@@ -39,6 +55,27 @@ const depths: { id: CourseQuestionDepth; label: string; description: string }[] 
   { id: 'CONTEXTUAL', label: '情境理解', description: '结合本节开发情景与短示例' },
   { id: 'DEEP', label: '深入原理', description: '展开机制、边界与易错点' },
 ]
+const depthIndex = computed({
+  get: () => depths.findIndex((item) => item.id === depth.value),
+  set: (index: number) => {
+    const item = depths[index]
+    if (item) depth.value = item.id
+  },
+})
+const currentDepth = computed(() => depths[depthIndex.value])
+
+async function toggleDepth() {
+  depthOpen.value = !depthOpen.value
+  await nextTick()
+  if (depthOpen.value) depthSlider.value?.focus()
+  else depthButton.value?.focus()
+}
+
+function onDepthFocusOut(event: FocusEvent) {
+  const group = event.currentTarget as HTMLElement
+  if (!group.contains(event.relatedTarget as Node | null)) depthOpen.value = false
+}
+
 const storageKey = computed(() => {
   const userId = user.value?.id
   return userId ? `knowledgeops:course-question-command:v1:${userId}:${props.taskId}` : null
@@ -111,6 +148,40 @@ const ask = useMutation({
   },
 })
 
+const canSubmit = computed(() => draft.value.trim().length >= 2 && !ask.isPending.value)
+const sendLabel = computed(() =>
+  ask.isPending.value ? 'AI 正在回答…' : ask.error.value ? '重试回答' : '发送问题',
+)
+
+function focusComposer(event: MouseEvent) {
+  const target = event.target
+  if (
+    !(target instanceof Element) ||
+    target.closest('textarea, select, button, input, [role="group"]')
+  ) {
+    return
+  }
+  questionInput.value?.focus()
+}
+
+function handleQuestionEnter(event: KeyboardEvent) {
+  // 中文输入法确认候选词时，部分浏览器只通过 229 标记这次按键。
+  if (event.isComposing || event.keyCode === 229) return
+  if (event.altKey || event.metaKey || event.shiftKey) return
+  const input = questionInput.value
+  if (!input || input.disabled) return
+
+  event.preventDefault()
+  if (event.ctrlKey) {
+    const { selectionStart, selectionEnd } = input
+    if (input.value.length - (selectionEnd - selectionStart) >= input.maxLength) return
+    input.setRangeText('\n', selectionStart, selectionEnd, 'end')
+    draft.value = input.value
+    return
+  }
+  if (!event.repeat && canSubmit.value) input.form?.requestSubmit()
+}
+
 function restoreAttempt() {
   const key = storageKey.value
   if (!key) return
@@ -129,14 +200,14 @@ function restoreAttempt() {
 }
 
 async function submit() {
-  if (!props.section || ask.isPending.value) return
+  if (ask.isPending.value) return
   const question = draft.value.trim()
   if (question.length < 2) {
     ask.error.value = new Error('请至少输入两个字的问题。')
     return
   }
   const inputWithoutId = {
-    sectionId: props.section.id,
+    sectionId: props.section?.id ?? '',
     selectedText: props.selectedText,
     question,
     depth: depth.value,
@@ -172,14 +243,33 @@ function depthLabel(value: CourseQuestionDepth): string {
   return depths.find((item) => item.id === value)?.label ?? value
 }
 
-async function scrollToLatest() {
+// 两种宽度下回答的换行不同，分别记住阅读位置。停在底部时继续显示最新回答。
+const historyOffsets: Partial<Record<'sidebar' | 'expanded', number>> = {}
+const historyView = computed(() => (props.expanded ? 'expanded' : 'sidebar'))
+function rememberHistoryOffset() {
+  const list = historyElement.value
+  if (!list?.clientHeight) return
+  if (list.scrollHeight - list.scrollTop - list.clientHeight <= 1) {
+    delete historyOffsets[historyView.value]
+  } else {
+    historyOffsets[historyView.value] = list.scrollTop
+  }
+}
+async function restoreHistoryOffset() {
   await nextTick()
-  historyElement.value?.scrollTo({ top: historyElement.value.scrollHeight })
+  const list = historyElement.value
+  if (list && props.visible) list.scrollTop = historyOffsets[historyView.value] ?? list.scrollHeight
 }
 
 function panelKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
-    emit('close')
+    if (depthOpen.value) {
+      event.preventDefault()
+      void toggleDepth()
+      return
+    }
+    if (props.expanded) emit('toggleExpand')
+    else emit('close')
     return
   }
   if (
@@ -212,21 +302,27 @@ watch(
     const previous = lastAttempt.value
     const restored =
       previous !== null &&
-      previous.sectionId === props.section?.id &&
+      previous.sectionId === (props.section?.id ?? '') &&
       previous.selectedText === props.selectedText
     if (!restored) clearAttempt()
     ask.error.value = null
   },
 )
+watch([historyView, () => props.visible], restoreHistoryOffset, { flush: 'post' })
 watch(
-  () => history.data.value?.questions.length,
-  () => scrollToLatest(),
+  () => latest.value?.id,
+  () => {
+    delete historyOffsets.sidebar
+    delete historyOffsets.expanded
+    void restoreHistoryOffset()
+  },
+  { flush: 'post' },
 )
 watch(
   () => [props.open, props.section?.id],
   async () => {
     await nextTick()
-    if (props.section) questionInput.value?.focus()
+    if (props.section && (props.open || props.expanded)) questionInput.value?.focus()
   },
 )
 watch(
@@ -253,7 +349,7 @@ onBeforeUnmount(() => {
 
 <template>
   <button
-    v-if="!open"
+    v-if="!open && !expanded"
     class="action-button fixed bottom-5 right-5 z-30 border-ink bg-surface-elevated lg:hidden"
     type="button"
     @click="emit('open')"
@@ -261,7 +357,7 @@ onBeforeUnmount(() => {
     {{ readOnly ? '查看答疑记录' : '课程答疑' }}
   </button>
   <button
-    v-if="open"
+    v-if="open && !expanded"
     class="fixed inset-0 z-40 bg-ink/20 lg:hidden"
     type="button"
     aria-label="关闭课程答疑"
@@ -269,20 +365,49 @@ onBeforeUnmount(() => {
   />
   <aside
     ref="panel"
-    class="z-50 flex max-h-[85dvh] flex-col overflow-y-auto border border-hairline-strong bg-surface-elevated lg:sticky lg:top-[var(--course-question-offset)] lg:z-auto lg:max-h-[calc(100dvh-var(--course-question-offset))] lg:self-start"
-    :class="open ? 'fixed inset-x-0 bottom-0' : 'hidden lg:block'"
+    class="min-w-0 flex-col overflow-clip border border-hairline-strong bg-surface-elevated [container-type:size]"
+    :class="
+      expanded
+        ? 'flex h-[calc(100dvh-var(--course-question-offset))] min-h-80'
+        : [
+            'z-50 h-[85dvh] max-lg:[@media(max-height:30rem)]:h-dvh lg:sticky lg:top-[var(--course-question-offset)] lg:z-auto lg:h-[calc(100dvh-var(--course-question-offset))] lg:self-start',
+            open ? 'fixed inset-x-0 bottom-0 flex' : 'hidden lg:flex',
+          ]
+    "
     :style="{ '--course-question-offset': `${desktopOffset}px` }"
-    role="dialog"
+    :role="expanded ? 'region' : 'dialog'"
     aria-label="课程选文答疑"
     @keydown="panelKeydown"
   >
-    <header class="flex shrink-0 items-start justify-between gap-4 border-b border-hairline p-5">
-      <div>
-        <p class="font-mono text-caption tracking-label text-muted uppercase">COURSE Q&amp;A</p>
-        <h2 class="mt-1 text-section-title font-medium">结合原文提问</h2>
-      </div>
+    <header
+      class="flex shrink-0 flex-wrap items-center gap-2 border-b border-hairline p-4 [@container(height<26rem)]:py-2"
+    >
+      <h2 class="mr-auto text-section-title font-medium">结合原文提问</h2>
       <button
-        class="action-button lg:hidden"
+        type="button"
+        class="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-body hover:bg-hairline-strong hover:text-ink focus-visible:outline-2 focus-visible:outline-link"
+        :aria-label="expanded ? '缩小提问面板' : '展开提问面板'"
+        :title="expanded ? '缩小提问面板' : '展开提问面板'"
+        :aria-expanded="expanded"
+        @click="emit('toggleExpand')"
+      >
+        <svg
+          class="size-5"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path v-if="expanded" d="M21 3l-7 7m0-6v6h6M3 21l7-7m-6 0h6v6" />
+          <path v-else d="M14 10l7-7m-6 0h6v6M10 14l-7 7m0-6v6h6" />
+        </svg>
+      </button>
+      <button
+        v-if="!expanded"
+        class="action-button px-3 lg:hidden"
         type="button"
         aria-label="关闭答疑"
         @click="emit('close')"
@@ -291,19 +416,31 @@ onBeforeUnmount(() => {
       </button>
     </header>
 
-    <div ref="historyElement" class="min-h-0 flex-1 overflow-y-auto p-5">
-      <div v-if="section" class="border-l-2 border-link pl-3">
+    <div
+      ref="historyElement"
+      class="min-h-0 flex-1 overflow-y-auto overscroll-y-contain p-5 wrap-anywhere focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link"
+      role="region"
+      aria-label="答疑记录"
+      tabindex="0"
+      @scroll="rememberHistoryOffset"
+    >
+      <p
+        v-if="section && selectedText === section.title"
+        class="border-l-2 border-link pl-3 text-base text-body"
+      >
+        提问章节：{{ section.title }}
+      </p>
+      <div v-else-if="section" class="border-l-2 border-link pl-3">
         <p class="text-sm text-muted">{{ section.title }} · 选中原文</p>
         <blockquote class="mt-2 max-h-32 overflow-y-auto whitespace-pre-line text-base text-body">
           {{ selectedText }}
         </blockquote>
       </div>
+      <p v-else-if="readOnly" class="text-base text-muted">
+        这份计划已取消，只能查看已有答疑记录。
+      </p>
       <p v-else class="text-base text-muted">
-        {{
-          readOnly
-            ? '这份计划已取消，只能查看已有答疑记录。'
-            : '在课程中选中一段文字，或使用“就本节提问”。回答只结合课程上下文，不涉及练习答案。'
-        }}
+        可以直接提问，也可以在下方指定章节，或在课程中选中一段原文。
       </p>
 
       <div class="mt-5 space-y-5" aria-live="polite">
@@ -332,45 +469,151 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <form v-if="!readOnly" class="shrink-0 border-t border-hairline p-5" @submit.prevent="submit">
-      <fieldset :disabled="ask.isPending.value">
-        <legend class="text-sm font-medium text-ink">回答深度</legend>
-        <label
-          v-for="item in depths"
-          :key="item.id"
-          class="mt-1 flex min-h-11 cursor-pointer items-center gap-3 text-base text-body"
-        >
-          <input v-model="depth" type="radio" name="course-question-depth" :value="item.id" />
-          <span
-            >{{ item.label }}<span class="text-muted"> · {{ item.description }}</span></span
-          >
-        </label>
-      </fieldset>
-      <label class="mt-3 block">
-        <span class="text-sm font-medium text-ink">你的问题</span>
+    <form v-if="!readOnly" class="shrink-0 p-3" @submit.prevent="submit">
+      <div
+        class="cursor-text rounded-3xl border border-hairline-strong bg-surface-card p-2 focus-within:border-link"
+        @click="focusComposer"
+      >
         <textarea
           ref="questionInput"
           v-model="draft"
-          class="mt-2 min-h-24 w-full resize-y border border-hairline-strong bg-transparent p-3 text-base text-ink outline-none focus:border-link"
+          class="block field-sizing-content max-h-[min(10.25rem,22cqh)] min-h-11 w-full resize-none overflow-y-auto overscroll-y-contain bg-transparent px-2 py-2.5 text-base leading-6 text-ink outline-none placeholder:text-muted"
           maxlength="1000"
-          rows="3"
-          placeholder="例如：为什么这里不会阻塞下一次渲染？"
-          :disabled="!section || ask.isPending.value"
+          rows="1"
+          :placeholder="section ? '结合原文，输入你的问题…' : '输入你的问题…'"
+          aria-label="你的问题"
+          aria-describedby="course-question-shortcuts"
+          :disabled="ask.isPending.value"
+          @keydown.enter="handleQuestionEnter"
         />
-      </label>
+        <div class="relative mt-1 flex items-center justify-end gap-1">
+          <select
+            class="mr-auto field-sizing-content min-h-11 min-w-0 max-w-96 cursor-pointer truncate rounded-lg bg-surface-card px-2 text-sm text-body-strong hover:bg-hairline focus-visible:outline-2 focus-visible:outline-link [@container(width<20rem)]:px-0"
+            aria-label="提问章节"
+            :title="section?.title ?? '不指定章节'"
+            :value="section?.id ?? ''"
+            :disabled="ask.isPending.value"
+            @change="selectSection"
+          >
+            <option value="">不指定章节</option>
+            <option v-for="item in sections" :key="item.id" :value="item.id">
+              {{ item.title }}
+            </option>
+          </select>
+          <div class="relative flex shrink-0 justify-end" @focusout="onDepthFocusOut">
+            <button
+              ref="depthButton"
+              type="button"
+              class="flex min-h-11 cursor-pointer items-center gap-1 rounded-full border-4 border-transparent bg-clip-padding px-2.5 text-sm text-body-strong hover:bg-hairline focus-visible:outline-2 focus-visible:outline-link disabled:opacity-50 aria-expanded:bg-hairline-strong [@container(width<20rem)]:px-1"
+              :aria-expanded="depthOpen"
+              :disabled="ask.isPending.value"
+              title="调整回答深度"
+              @mousedown.prevent
+              @click="toggleDepth"
+            >
+              <span class="sr-only">回答深度，</span>{{ currentDepth?.label }}
+              <svg
+                aria-hidden="true"
+                class="size-3.5 text-muted"
+                :class="{ 'rotate-180': depthOpen }"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+              >
+                <path d="m4 10 4-4 4 4" />
+              </svg>
+            </button>
+            <div
+              v-if="depthOpen"
+              class="absolute right-0 bottom-full z-10 mb-2 w-[min(15rem,100cqw-6rem)] rounded-2xl border border-hairline-strong bg-surface-elevated px-4 pt-3 pb-1"
+              role="group"
+              aria-label="调整回答深度"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-sm text-muted">回答深度</span>
+                <span class="font-medium text-ink">{{ currentDepth?.label }}</span>
+              </div>
+              <p id="course-depth-description" class="mt-1 text-sm text-body">
+                {{ currentDepth?.description }}
+              </p>
+              <div class="relative flex h-11 items-center">
+                <div
+                  aria-hidden="true"
+                  class="relative flex h-4 w-full items-center justify-between rounded-full bg-hairline-strong px-2.5"
+                >
+                  <span
+                    class="absolute left-0 h-full rounded-full bg-link"
+                    :class="{ 'w-1/2': depth === 'CONTEXTUAL', 'w-full': depth === 'DEEP' }"
+                  />
+                  <span
+                    v-for="(item, index) in depths"
+                    :key="item.id"
+                    class="relative size-1 rounded-full"
+                    :class="index <= depthIndex ? 'bg-muted-soft' : 'bg-muted'"
+                  />
+                </div>
+                <input
+                  ref="depthSlider"
+                  v-model.number="depthIndex"
+                  type="range"
+                  min="0"
+                  :max="depths.length - 1"
+                  step="1"
+                  aria-label="回答深度"
+                  :aria-valuetext="currentDepth?.label"
+                  aria-describedby="course-depth-description"
+                  class="absolute inset-0 h-full w-full cursor-pointer appearance-none rounded-full bg-transparent focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-link [&::-moz-range-thumb]:size-6 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-ink [&::-webkit-slider-thumb]:size-6 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-ink"
+                  @keydown.enter.prevent="toggleDepth"
+                />
+              </div>
+            </div>
+          </div>
+          <button
+            class="peer flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full border-4 border-transparent bg-link bg-clip-padding text-canvas hover:bg-ink focus-visible:outline-2 focus-visible:outline-link disabled:cursor-not-allowed disabled:bg-hairline-strong disabled:text-body"
+            type="submit"
+            :aria-label="sendLabel"
+            aria-describedby="course-question-shortcuts"
+            :disabled="!canSubmit"
+          >
+            <span
+              v-if="ask.isPending.value"
+              aria-hidden="true"
+              class="size-4 rounded-full border-2 border-current border-t-transparent motion-safe:animate-spin"
+            />
+            <svg
+              v-else
+              aria-hidden="true"
+              class="size-5"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M12 20V4m-8 8 8-8 8 8" />
+            </svg>
+          </button>
+          <div
+            id="course-question-shortcuts"
+            role="tooltip"
+            class="pointer-events-none invisible absolute right-1 bottom-full z-10 mb-1 grid grid-cols-[auto_auto] gap-x-5 gap-y-1 rounded-lg border border-hairline-strong bg-canvas px-3 py-2 text-sm text-ink"
+            :class="{ 'peer-hover:visible peer-focus-visible:visible': canSubmit && !depthOpen }"
+          >
+            <span>发送</span>
+            <kbd class="text-right font-body text-muted">Enter</kbd>
+            <span>换行</span>
+            <kbd class="text-right font-body text-muted">Ctrl + Enter</kbd>
+          </div>
+        </div>
+      </div>
       <p v-if="storageIssue" class="mt-2 text-sm text-warning" role="alert">
         {{ storageIssue }}
       </p>
       <p v-if="ask.error.value" class="mt-2 text-sm text-warning" role="alert">
         {{ ask.error.value.message }}；问题已保留，可重试。
       </p>
-      <button
-        class="action-button mt-3 w-full border-ink"
-        type="submit"
-        :disabled="!section || draft.trim().length < 2 || ask.isPending.value"
-      >
-        {{ ask.isPending.value ? 'AI 正在回答…' : ask.error.value ? '重试回答' : '发送问题' }}
-      </button>
     </form>
   </aside>
 </template>

@@ -3,7 +3,7 @@ import { z } from 'zod'
 
 import { unwrapModelCallResponse, type ModelUsage } from '../models/model-usage.js'
 
-export const COURSE_QUESTION_PROMPT_VERSION = 'course-question-v1'
+export const COURSE_QUESTION_PROMPT_VERSION = 'course-question-v2'
 export const COURSE_QUESTION_OUTPUT_SCHEMA_VERSION = 'course-question-output-v1'
 
 export const COURSE_QUESTION_POLICIES = {
@@ -53,8 +53,8 @@ export const courseQuestionRequestSchema = z
         description: z.string().trim().min(1).max(1_000),
       })
       .strict(),
-    section: courseSectionSchema,
-    selectedText: z.string().trim().min(2).max(2_000),
+    section: courseSectionSchema.nullable(),
+    selectedText: z.string().trim().min(2).max(2_000).nullable(),
     question: z.string().trim().min(2).max(1_000),
     depth: courseQuestionDepthSchema,
     history: z
@@ -62,6 +62,7 @@ export const courseQuestionRequestSchema = z
       .max(6),
   })
   .strict()
+  .refine(({ section, selectedText }) => (section === null) === (selectedText === null))
 
 export interface CourseQuestionOptions {
   signal?: AbortSignal

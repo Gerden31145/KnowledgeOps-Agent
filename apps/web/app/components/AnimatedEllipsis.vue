@@ -3,28 +3,23 @@
 </template>
 
 <style scoped>
-.animated-ellipsis {
-  display: inline-block;
-  width: 0;
-  overflow: hidden;
-  vertical-align: bottom;
-  white-space: nowrap;
-  animation: animated-ellipsis 1.2s steps(3, end) infinite;
+@media (prefers-reduced-motion: no-preference) {
+  .animated-ellipsis {
+    display: inline-block;
+    animation: animated-ellipsis 1.2s steps(1, end) infinite;
+  }
 }
 
 @keyframes animated-ellipsis {
-  from {
-    width: 0;
+  0% {
+    clip-path: inset(0 66.6667% 0 0);
   }
-  to {
-    width: 3ch;
+  33.3333% {
+    clip-path: inset(0 33.3333% 0 0);
   }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .animated-ellipsis {
-    width: 3ch;
-    animation: none;
+  66.6667%,
+  100% {
+    clip-path: inset(0);
   }
 }
 </style>

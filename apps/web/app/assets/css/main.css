@@ -15,6 +15,7 @@
   --color-link: #c3d9f3;
   --color-warning: #d4a017;
   --color-success: #5fa657;
+  --color-error: var(--color-red-400);
 
   --font-display: 'Saira Condensed', 'Arial Narrow', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
   --font-body:

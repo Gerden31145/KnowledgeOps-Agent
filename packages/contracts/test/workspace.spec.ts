@@ -1,5 +1,6 @@
 import {
   acceptanceCriterionSummarySchema,
+  askCourseQuestionInputSchema,
   learningGoalResponseSchema,
   planDetailResponseSchema,
   taskDetailResponseSchema,
@@ -43,6 +44,17 @@ const task = {
 } as const
 
 describe('workspace HTTP contracts', () => {
+  it('allows a course question without a passage but rejects partial selections', () => {
+    const input = { requestId: ids.run, question: '接下来呢？', sectionId: '', selectedText: '' }
+    expect(askCourseQuestionInputSchema.parse(input)).toMatchObject(input)
+    expect(askCourseQuestionInputSchema.safeParse({ ...input, sectionId: 'stack' }).success).toBe(
+      false,
+    )
+    expect(askCourseQuestionInputSchema.safeParse({ ...input, selectedText: '原文' }).success).toBe(
+      false,
+    )
+  })
+
   it('accepts older responses without parameter text without inventing a check', () => {
     const legacy = { ...task.criteria[0], parameterDescription: undefined }
     expect(acceptanceCriterionSummarySchema.parse(legacy).parameterDescription).toBeNull()
@@ -155,6 +167,7 @@ describe('workspace HTTP contracts', () => {
             knowledgePointIds: ['event-loop'],
             prompt: '解释当前任务与微任务的先后顺序。',
             rubric: ['说明当前任务先完成'],
+            referenceAnswer: '当前任务先完成，随后清空微任务队列。',
           },
         }),
         sections: [
@@ -181,5 +194,7 @@ describe('workspace HTTP contracts', () => {
     expect(response.course?.exercises?.multipleChoice).toHaveLength(4)
     expect(JSON.stringify(response.course?.exercises)).not.toContain('correctOptionId')
     expect(JSON.stringify(response.course?.exercises)).not.toContain('rubric')
+    expect(JSON.stringify(response.course?.exercises)).not.toContain('referenceAnswer')
+    expect(JSON.stringify(response)).not.toContain('当前任务先完成，随后清空微任务队列。')
   })
 })

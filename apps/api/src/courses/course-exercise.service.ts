@@ -161,7 +161,28 @@ export class CourseExerciseService {
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: 20,
     })
-    return { submissions: submissions.map(toResponse) }
+    const history: CourseExerciseSubmissionHistoryResponse = {
+      submissions: submissions.map(toResponse),
+    }
+    const latest = history.submissions[0]
+    if (latest?.status !== 'SUCCEEDED' || !latest.report?.passed) return history
+
+    // 只在本人通过后读取同一版本的私有题库。作答、轮询和课程详情均不下发答案。
+    const passedSet = await this.database.exerciseSet.findFirst({
+      where: {
+        id: exerciseSetId,
+        courseVersion: {
+          course: { taskId, task: { state: 'PASSED', stage: { plan: { goal: { userId } } } } },
+        },
+      },
+      select: { body: true },
+    })
+    if (!passedSet) return history
+    const { followUp } = exerciseSetBodySchema.parse(passedSet.body)
+    history.followUpReference = followUp.referenceAnswer
+      ? { answer: followUp.referenceAnswer }
+      : { points: followUp.rubric }
+    return history
   }
 
   async active(userId: string, taskId: string): Promise<CourseExerciseSubmission | null> {

@@ -1,5 +1,4 @@
 import { HumanMessage, SystemMessage } from '@langchain/core/messages'
-import { courseLearningPackageSchema } from '@knowledgeops/contracts'
 import { z } from 'zod'
 
 import {
@@ -13,8 +12,8 @@ import {
   type ModelUsage,
 } from '../models/model-usage.js'
 import {
-  COURSE_GENERATION_OUTPUT_SCHEMA_VERSION,
   COURSE_GENERATION_PROMPT_VERSION,
+  courseGenerationSchemaFor,
   type CourseGenerationOptions,
   type CourseGenerationOutput,
   type CourseGenerationPort,
@@ -27,12 +26,26 @@ Write in the learner's language. Use 3-6 sections. Every section must combine a 
 Prepare exactly four single-choice questions and one open follow-up now. Every question must assess the supplied knowledge point IDs and the lesson content. Each choice has four plausible, mutually distinct options and exactly one correct option. Explanations must teach why the answer is correct. The follow-up needs concrete rubric points, not a generic request to restate the lesson.
 Review items identify earlier weaknesses. When supplied, connect at most those related weaknesses to the new lesson without changing the course goal. Do not add external tools, links, repository operations, code execution, or claims that the learner has mastered anything.`
 
-const COURSE_GENERATION_SYSTEM_PROMPT_V2 = `${COURSE_GENERATION_SYSTEM_PROMPT_V1}
-When an example contains code, format it as one triple-backtick fenced code block with a language from javascript, typescript, html, css, json, shell, or markdown. Return the fence and code as plain text inside the example field, never as HTML. Use short inline backticks for code identifiers in prose. Keep examples concise and do not use nested or unclosed fences.`
+function withCodeExamples(languages: string) {
+  return `${COURSE_GENERATION_SYSTEM_PROMPT_V1}
+When an example contains code, format it as one triple-backtick fenced code block with a language from ${languages}. Return the fence and code as plain text inside the example field, never as HTML. Use short inline backticks for code identifiers in prose. Keep examples concise and do not use nested or unclosed fences.`
+}
+
+const COURSE_GENERATION_SYSTEM_PROMPT_V2 = withCodeExamples(
+  'javascript, typescript, html, css, json, shell, or markdown',
+)
+const REFERENCE_ANSWER_INSTRUCTIONS = `In exercises.followUp.referenceAnswer write a complete, concise example of a strong learner answer in the lesson language. Address the exact scenario, explain the reasoning and cover every rubric point. Include the concrete result or execution order when asked. Do not repeat the rubric as a checklist. Keep the reference answer out of the question, choices, choice explanations and lesson examples. Use the same fenced code format for any code in this answer.`
+const COURSE_GENERATION_SYSTEM_PROMPT_V4 = `${withCodeExamples(
+  'javascript, typescript, jsx, tsx, vue, html, xml, css, json, shell, markdown, java, go, rust, python, or sql',
+)}
+Match the fence label to the actual code. Use jsx or tsx for React components and vue for Vue single-file components.
+${REFERENCE_ANSWER_INSTRUCTIONS}`
 
 const COURSE_GENERATION_SYSTEM_PROMPTS = {
   'course-generation-v1': COURSE_GENERATION_SYSTEM_PROMPT_V1,
-  [COURSE_GENERATION_PROMPT_VERSION]: COURSE_GENERATION_SYSTEM_PROMPT_V2,
+  'course-generation-v2': COURSE_GENERATION_SYSTEM_PROMPT_V2,
+  'course-generation-v3': `${COURSE_GENERATION_SYSTEM_PROMPT_V2}\n${REFERENCE_ANSWER_INSTRUCTIONS}`,
+  [COURSE_GENERATION_PROMPT_VERSION]: COURSE_GENERATION_SYSTEM_PROMPT_V4,
 } as const
 
 type CourseGenerationPromptVersion = keyof typeof COURSE_GENERATION_SYSTEM_PROMPTS
@@ -66,6 +79,12 @@ export class LangChainCourseGenerator implements CourseGenerationPort {
     options?: CourseGenerationOptions,
   ): Promise<ModelCallResponse<CourseGenerationOutput>> {
     const apiKey = this.readSupportedApiKey(request)
+    const schema = courseGenerationSchemaFor(request.model)
+    if (!schema)
+      throw new CourseGenerationModelError(
+        'MODEL_CONFIGURATION_ERROR',
+        'Unsupported course generation prompt or schema version',
+      )
     const chatModel = this.createChatModel({
       apiKey,
       modelName: request.model.modelName,
@@ -73,7 +92,7 @@ export class LangChainCourseGenerator implements CourseGenerationPort {
       ...(this.configuration.baseUrl ? { baseUrl: this.configuration.baseUrl } : {}),
     })
     const method = this.configuration.structuredOutputMethod ?? 'jsonSchema'
-    const structuredModel = chatModel.withStructuredOutput(courseLearningPackageSchema, {
+    const structuredModel = chatModel.withStructuredOutput(schema, {
       name: 'knowledgeops_course_generation',
       method,
       ...(method === 'jsonSchema' ? { strict: true } : {}),
@@ -83,7 +102,7 @@ export class LangChainCourseGenerator implements CourseGenerationPort {
       COURSE_GENERATION_SYSTEM_PROMPTS[request.model.promptVersion as CourseGenerationPromptVersion]
     const systemPrompt =
       method === 'jsonMode'
-        ? `${baseSystemPrompt}\nReturn JSON matching this JSON Schema exactly:\n${JSON.stringify(z.toJSONSchema(courseLearningPackageSchema))}`
+        ? `${baseSystemPrompt}\nReturn JSON matching this JSON Schema exactly:\n${JSON.stringify(z.toJSONSchema(schema))}`
         : baseSystemPrompt
 
     try {
@@ -92,7 +111,7 @@ export class LangChainCourseGenerator implements CourseGenerationPort {
         options?.signal ? { signal: options.signal } : undefined,
       )
       const usage = readLangChainModelUsage(response.raw)
-      const parsed = courseLearningPackageSchema.safeParse(response.parsed)
+      const parsed = schema.safeParse(response.parsed)
       if (!parsed.success)
         throw new CourseGenerationModelError(
           'MODEL_OUTPUT_INVALID',
@@ -128,14 +147,6 @@ export class LangChainCourseGenerator implements CourseGenerationPort {
       throw new CourseGenerationModelError(
         'MODEL_CONFIGURATION_ERROR',
         'The server-side model API key is not configured',
-      )
-    if (
-      !Object.hasOwn(COURSE_GENERATION_SYSTEM_PROMPTS, request.model.promptVersion) ||
-      request.model.outputSchemaVersion !== COURSE_GENERATION_OUTPUT_SCHEMA_VERSION
-    )
-      throw new CourseGenerationModelError(
-        'MODEL_CONFIGURATION_ERROR',
-        'Unsupported course generation prompt or schema version',
       )
     return this.configuration.apiKey
   }

@@ -2,8 +2,8 @@ import { z } from 'zod'
 
 import { entityIdSchema } from '../shared/primitives.js'
 
-export const COURSE_GENERATION_PROMPT_VERSION = 'course-generation-v2'
-export const COURSE_GENERATION_OUTPUT_SCHEMA_VERSION = 'course-generation-output-v1'
+export const COURSE_GENERATION_PROMPT_VERSION = 'course-generation-v4'
+export const COURSE_GENERATION_OUTPUT_SCHEMA_VERSION = 'course-generation-output-v2'
 export const COURSE_STATUSES = ['PENDING', 'GENERATING', 'READY', 'FAILED'] as const
 export const COURSE_KNOWLEDGE_ROLES = ['TEACH', 'REVIEW'] as const
 
@@ -79,17 +79,26 @@ export const followUpExerciseSchema = z
   })
   .strict()
 
-export const exerciseSetBodySchema = z
+export const followUpReferenceAnswerSchema = z.string().trim().min(10).max(4_000)
+
+const legacyExerciseSetSchema = z
   .object({
     multipleChoice: z.array(multipleChoiceQuestionSchema).length(4),
     followUp: followUpExerciseSchema,
   })
   .strict()
 
-export const courseLearningPackageSchema = z
+// 持久化题库兼容旧版本，新出题时则强制提供参考答案。
+export const exerciseSetBodySchema = legacyExerciseSetSchema.extend({
+  followUp: followUpExerciseSchema.extend({
+    referenceAnswer: followUpReferenceAnswerSchema.optional(),
+  }),
+})
+
+export const legacyCourseLearningPackageSchema = z
   .object({
     sections: z.array(courseSectionSchema).min(3).max(6),
-    exercises: exerciseSetBodySchema,
+    exercises: legacyExerciseSetSchema,
   })
   .strict()
   .superRefine((learningPackage, context) => {
@@ -119,6 +128,12 @@ export const courseLearningPackageSchema = z
       })
     }
   })
+
+export const courseLearningPackageSchema = legacyCourseLearningPackageSchema.safeExtend({
+  exercises: legacyExerciseSetSchema.extend({
+    followUp: followUpExerciseSchema.extend({ referenceAnswer: followUpReferenceAnswerSchema }),
+  }),
+})
 
 export const publicMultipleChoiceQuestionSchema = z
   .object({

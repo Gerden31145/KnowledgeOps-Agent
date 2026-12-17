@@ -38,14 +38,14 @@ async function renderCode() {
   if (!element) return
 
   const code = props.code
-  const language = resolveCourseCodeLanguage(props.language)
+  const language = resolveCourseCodeLanguage(props.language, code)
   element.textContent = code
   element.removeAttribute('data-highlighted')
   element.className = 'hljs block whitespace-pre text-body-strong'
   if (!language) return
 
   try {
-    const highlighter = await loadCourseHighlighter()
+    const highlighter = await loadCourseHighlighter(language)
     if (revision !== renderRevision || codeElement.value !== element) return
     element.textContent = code
     element.classList.add(`language-${language}`)
