@@ -114,17 +114,20 @@ async function courseTabKey(event: KeyboardEvent) {
 }
 
 const courseHeader = ref<HTMLElement | null>(null)
+const courseTabList = ref<HTMLElement | null>(null)
 const courseHeaderHeight = ref(0)
 watch(
-  courseHeader,
-  (element, _previous, onCleanup) => {
+  [courseHeader, courseTabList],
+  ([element, tabs], _previous, onCleanup) => {
     if (!element || !import.meta.client) return
     const updateHeight = () => {
-      courseHeaderHeight.value = element.offsetHeight
+      // 小屏标题随页面滚动，外层使用 display: contents，只有页签占用吸顶高度。
+      courseHeaderHeight.value = element.offsetHeight || tabs?.offsetHeight || 0
     }
     updateHeight()
     const observer = new ResizeObserver(updateHeight)
     observer.observe(element)
+    if (tabs) observer.observe(tabs)
     onCleanup(() => observer.disconnect())
   },
   { immediate: true, flush: 'post' },
@@ -139,6 +142,10 @@ function scrollToQuestion() {
 }
 function scrollToTop() {
   window.scrollTo({ top: 0, behavior: scrollBehavior() })
+}
+const showBackToTop = ref(false)
+function updateBackToTop() {
+  showBackToTop.value = window.scrollY > window.innerHeight / 2
 }
 
 const queryClient = useQueryClient()
@@ -211,11 +218,14 @@ function updateQuestionMedia() {
   desktopQuestionPanel.value = questionMedia?.matches ?? false
 }
 onMounted(() => {
+  updateBackToTop()
+  window.addEventListener('scroll', updateBackToTop, { passive: true })
   questionMedia = window.matchMedia('(min-width: 1024px)')
   updateQuestionMedia()
   questionMedia.addEventListener('change', updateQuestionMedia)
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('scroll', updateBackToTop)
   questionMedia?.removeEventListener('change', updateQuestionMedia)
 })
 const questionPanelVisible = computed(
@@ -276,12 +286,7 @@ function captureCourseSelection(
 
 <template>
   <div>
-    <NuxtLink
-      class="inline-flex min-h-11 items-center font-mono text-caption tracking-label text-link uppercase"
-      :to="planReturn"
-    >
-      ← 返回学习计划
-    </NuxtLink>
+    <PlanBackLink :to="planReturn" />
 
     <AsyncStatePanel
       v-if="task.isPaused.value && !task.data.value"
@@ -317,7 +322,7 @@ function captureCourseSelection(
       </template>
     </AsyncStatePanel>
 
-    <article v-else-if="task.data.value" class="mt-5 text-reading">
+    <article v-else-if="task.data.value" class="text-base leading-7 md:text-reading">
       <p
         v-if="readOnly"
         class="mb-5 border-l-2 border-hairline-strong pl-4 text-base text-body"
@@ -334,26 +339,30 @@ function captureCourseSelection(
       </p>
       <div
         ref="courseHeader"
+        class="max-lg:contents"
         :class="
           !questionExpanded &&
           task.data.value.type === 'COURSE' &&
           task.data.value.course?.status === 'READY'
-            ? 'sticky top-0 z-20 bg-canvas'
+            ? 'lg:sticky lg:top-0 lg:z-20 lg:bg-canvas'
             : ''
         "
       >
-        <header class="flex flex-wrap items-start justify-between gap-4 py-4">
-          <div class="min-w-0">
-            <p class="text-base text-muted">{{ task.data.value.stage.title }}</p>
-            <h1 class="mt-2 break-words text-2xl font-medium md:text-workspace-title">
+        <header
+          class="flex items-end justify-between gap-3 pt-2 pb-3 lg:flex-wrap lg:items-start lg:gap-4 lg:py-4"
+        >
+          <div class="min-w-0 break-words">
+            <p class="text-sm text-muted md:text-base">{{ task.data.value.stage.title }}</p>
+            <h1 class="mt-2 break-words text-xl font-medium leading-snug md:text-workspace-title">
               {{ task.data.value.title }}
             </h1>
           </div>
-          <div class="flex items-center gap-3">
+          <div class="flex shrink-0 items-center gap-3">
             <TaskStateLabel :state="task.data.value.state" />
             <button
               v-if="task.data.value.type === 'COURSE' && task.data.value.course?.status === 'READY'"
-              class="action-button min-w-11 px-3"
+              class="action-button min-w-11 px-3 max-lg:fixed max-lg:right-5 max-lg:bottom-19 max-lg:z-30 max-lg:bg-surface-elevated"
+              :class="{ 'max-lg:hidden': !showBackToTop || questionExpanded || questionPanelOpen }"
               type="button"
               aria-label="返回页面顶部"
               title="返回页面顶部"
@@ -374,7 +383,8 @@ function captureCourseSelection(
         </header>
         <div
           v-if="task.data.value.type === 'COURSE' && task.data.value.course?.status === 'READY'"
-          class="flex gap-2 border-b border-hairline pb-3"
+          ref="courseTabList"
+          class="flex border-b border-hairline max-lg:sticky max-lg:top-0 max-lg:z-20 max-lg:bg-canvas lg:gap-2 lg:pb-3"
           role="tablist"
           aria-label="课程内容、练习与提问"
         >
@@ -382,7 +392,7 @@ function captureCourseSelection(
             v-for="item in courseTabs"
             :id="`course-tab-${item.id}`"
             :key="item.id"
-            class="action-button whitespace-nowrap max-sm:flex-1 max-sm:px-2 max-sm:text-sm aria-selected:border-ink aria-selected:bg-surface-elevated"
+            class="min-h-11 cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-link max-lg:-mb-px max-lg:flex-1 max-lg:border-b-2 max-lg:border-transparent max-lg:text-sm max-lg:text-muted max-lg:aria-selected:border-ink max-lg:aria-selected:text-ink lg:action-button lg:aria-selected:border-ink lg:aria-selected:bg-surface-elevated"
             type="button"
             role="tab"
             :aria-selected="courseTab === item.id"
@@ -462,7 +472,7 @@ function captureCourseSelection(
               role="tabpanel"
               aria-labelledby="course-tab-question"
               tabindex="0"
-              class="mx-auto mt-4 max-w-[53rem] focus-visible:outline-2 focus-visible:outline-link"
+              class="mx-auto mt-4 max-w-[53rem] focus-visible:outline-2 focus-visible:outline-link max-lg:scroll-mt-11"
               @keydown.esc.self="selectCourseTab(returnTab)"
             />
             <div
@@ -502,7 +512,7 @@ function captureCourseSelection(
                     @keyup="!readOnly && captureCourseSelection(section, $event)"
                     @touchend="!readOnly && captureCourseSelection(section, $event)"
                   >
-                    <h2 class="text-section-title font-medium">{{ section.title }}</h2>
+                    <h2 class="text-lg font-medium md:text-section-title">{{ section.title }}</h2>
                     <CourseRichText class="mt-4" :text="section.explanation" />
                     <h3 class="mt-5 text-base font-medium text-ink">开发情景</h3>
                     <CourseRichText class="mt-2" :text="section.scenario" />

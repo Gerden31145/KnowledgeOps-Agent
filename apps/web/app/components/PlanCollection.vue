@@ -33,15 +33,6 @@ function resumeLabel(item: ResumableGoal) {
 
 <template>
   <div>
-    <div
-      class="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-hairline pb-5"
-    >
-      <p class="text-base text-muted">每份计划都有独立的课程路线与学习进度。</p>
-      <NuxtLink class="action-button shrink-0 border-ink" to="/app/plan?new=1">
-        新建学习计划
-      </NuxtLink>
-    </div>
-
     <section v-if="collection.resumableGoals.length" aria-labelledby="resumable-goals-title">
       <h2 id="resumable-goals-title" class="text-section-title font-medium">待继续的生成</h2>
       <div class="mt-4 grid gap-4 md:grid-cols-2">
@@ -70,35 +61,54 @@ function resumeLabel(item: ResumableGoal) {
       </div>
     </section>
 
-    <section class="mt-8" aria-labelledby="current-plans-title">
-      <h2 id="current-plans-title" class="text-section-title font-medium">我的学习计划</h2>
-      <div class="mt-4 grid gap-4 md:grid-cols-2">
+    <section aria-labelledby="current-plans-title">
+      <h2 id="current-plans-title" class="sr-only">我的学习计划</h2>
+      <div class="mt-4 grid gap-3 md:grid-cols-2 md:gap-5">
         <article
           v-for="plan in currentPlans"
           :key="plan.id"
-          class="flex min-w-0 flex-col rounded-lg border border-hairline-strong bg-surface-soft p-5"
+          class="relative flex min-w-0 flex-col rounded-lg border border-hairline-strong bg-surface-soft p-4 transition-colors hover:border-muted md:p-6"
         >
-          <div class="flex flex-wrap items-start justify-between gap-3">
-            <h3 class="min-w-0 break-words text-xl font-medium">{{ plan.goal.title }}</h3>
-            <span class="shrink-0 text-base text-muted">{{ statusLabels[plan.status] }}</span>
+          <div class="flex items-start justify-between gap-3">
+            <h3
+              :id="`plan-title-${plan.id}`"
+              class="min-w-0 break-words text-lg font-medium md:text-xl"
+            >
+              {{ plan.goal.title }}
+            </h3>
+            <span class="shrink-0 pt-1 text-sm text-muted">{{ statusLabels[plan.status] }}</span>
           </div>
-          <p class="mt-3 text-base text-muted">
+          <p class="mt-2 text-sm text-muted md:mt-3 md:text-base">
             截止 {{ plan.goal.deadline }} · 每周 {{ plan.goal.weeklyMinutes }} 分钟
           </p>
-          <p class="mt-2 text-base text-body">
-            已完成 {{ plan.completedTasks }} / {{ plan.totalTasks }} 个任务
-          </p>
-          <div v-if="plan.currentTask" class="mt-4 border-t border-hairline pt-4">
-            <p class="text-base text-muted">当前任务</p>
-            <p class="mt-1 break-words text-body">{{ plan.currentTask.title }}</p>
-            <div class="mt-2"><TaskStateLabel :state="plan.currentTask.state" /></div>
+          <PlanProgress
+            class="mt-2 md:mt-4"
+            :completed="plan.completedTasks"
+            :total="plan.totalTasks"
+          />
+          <div v-if="plan.currentTask" class="mt-3 border-t border-hairline pt-3 md:mt-4 md:pt-4">
+            <p class="text-sm text-muted">当前任务</p>
+            <p
+              class="mt-1 flex items-center justify-between gap-3 break-words text-body md:text-lg"
+            >
+              <span class="min-w-0">{{ plan.currentTask.title }}</span>
+              <span aria-hidden="true" class="shrink-0">→</span>
+            </p>
+            <div
+              v-if="plan.status !== 'ACTIVE' || plan.currentTask.state !== 'IN_PROGRESS'"
+              class="mt-2"
+            >
+              <TaskStateLabel :state="plan.currentTask.state" />
+            </div>
           </div>
           <NuxtLink
-            class="action-button mt-5 self-start"
-            :class="plan.status === 'ACTIVE' ? 'border-ink' : ''"
+            class="absolute inset-0 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
+            :aria-describedby="`plan-title-${plan.id}`"
             :to="{ path: '/app/plan', query: { plan: plan.id } }"
           >
-            {{ plan.status === 'DRAFT' ? '查看并确认' : '查看学习计划' }}
+            <span class="sr-only">
+              {{ plan.status === 'DRAFT' ? '查看并确认' : '查看学习计划' }}
+            </span>
           </NuxtLink>
         </article>
       </div>
@@ -110,7 +120,7 @@ function resumeLabel(item: ResumableGoal) {
         <article
           v-for="plan in archivedPlans"
           :key="plan.id"
-          class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline py-4"
+          class="flex flex-wrap items-center justify-between gap-3 py-4"
         >
           <div class="min-w-0">
             <h3 class="break-words text-lg font-medium">{{ plan.goal.title }}</h3>

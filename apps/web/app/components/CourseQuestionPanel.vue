@@ -41,6 +41,74 @@ const api = useCourseApi()
 const queryClient = useQueryClient()
 const user = useSessionUser()
 const panel = ref<HTMLElement | null>(null)
+const launcher = ref<HTMLButtonElement | null>(null)
+const dragOffset = ref(0)
+const closing = ref(false)
+const drawerDuration = 220
+let drawerAnimation: Animation | undefined
+
+function closeDrawer() {
+  if (closing.value) return
+  const drawer = panel.value
+  if (
+    !drawer ||
+    !props.open ||
+    props.expanded ||
+    window.matchMedia('(min-width: 1024px), (prefers-reduced-motion: reduce)').matches
+  ) {
+    emit('close')
+    return
+  }
+
+  // 从当前拖动位置接着下滑，动画结束前保持遮罩和页面滚动锁。
+  closing.value = true
+  const from = getComputedStyle(drawer).translate
+  drawerAnimation?.cancel()
+  drawerAnimation = drawer.animate([{ translate: from }, { translate: '0 100%' }], {
+    duration: drawerDuration,
+    easing: 'ease-in',
+    fill: 'forwards',
+  })
+  drawerAnimation.onfinish = () => emit('close')
+}
+
+function clearDrawerAnimation() {
+  drawerAnimation?.cancel()
+  drawerAnimation = undefined
+  closing.value = false
+}
+
+let dragStart: { id: number; x: number; y: number } | null = null
+
+function startDrag(event: PointerEvent) {
+  if (closing.value || !props.open || props.expanded || !event.isPrimary || event.button !== 0)
+    return
+  if (event.target instanceof Element && event.target.closest('button')) return
+  if (window.matchMedia('(min-width: 1024px)').matches) return
+  const header = event.currentTarget as HTMLElement
+  header.setPointerCapture(event.pointerId)
+  dragStart = { id: event.pointerId, x: event.clientX, y: event.clientY }
+}
+
+function moveDrag(event: PointerEvent) {
+  if (event.pointerId !== dragStart?.id) return
+  const distance = event.clientY - dragStart.y
+  dragOffset.value = distance > Math.abs(event.clientX - dragStart.x) ? distance : 0
+}
+
+function resetDrag() {
+  dragStart = null
+  dragOffset.value = 0
+}
+
+function finishDrag(event: PointerEvent) {
+  if (event.pointerId !== dragStart?.id) return
+  moveDrag(event)
+  const dismiss = dragOffset.value >= 64
+  if (dismiss) closeDrawer()
+  resetDrag()
+}
+
 const historyElement = ref<HTMLElement | null>(null)
 const questionInput = ref<HTMLTextAreaElement | null>(null)
 const draft = ref('')
@@ -274,7 +342,7 @@ function panelKeydown(event: KeyboardEvent) {
       return
     }
     if (props.expanded) emit('toggleExpand')
-    else emit('close')
+    else closeDrawer()
     return
   }
   if (
@@ -331,10 +399,27 @@ watch([() => props.open, () => props.section?.id], async ([open, sectionId], [, 
 })
 watch(
   () => props.open,
-  (open) => {
-    if (open && !window.matchMedia('(min-width: 1024px)').matches)
-      document.body.style.overflow = 'hidden'
-    else document.body.style.overflow = ''
+  async (open) => {
+    clearDrawerAnimation()
+    resetDrag()
+    const mobile = !window.matchMedia('(min-width: 1024px)').matches
+    document.body.style.overflow = open && mobile ? 'hidden' : ''
+    if (!mobile || props.expanded) return
+    await nextTick()
+    if (
+      open &&
+      props.open &&
+      !props.expanded &&
+      !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      drawerAnimation = panel.value?.animate([{ translate: '0 100%' }, { translate: '0 0' }], {
+        duration: drawerDuration,
+        easing: 'ease-out',
+      })
+    }
+    if (open && !panel.value?.contains(document.activeElement)) {
+      panel.value?.focus({ preventScroll: true })
+    } else if (!open) launcher.value?.focus({ preventScroll: true })
   },
 )
 watch(
@@ -347,6 +432,7 @@ watch(
 )
 onMounted(restoreAttempt)
 onBeforeUnmount(() => {
+  clearDrawerAnimation()
   document.body.style.overflow = ''
 })
 </script>
@@ -354,38 +440,70 @@ onBeforeUnmount(() => {
 <template>
   <button
     v-if="!open && !expanded"
-    class="action-button fixed bottom-5 right-5 z-30 border-ink bg-surface-elevated lg:hidden"
+    ref="launcher"
+    class="fixed right-5 bottom-5 z-30 grid size-11 cursor-pointer place-items-center rounded-full border border-ink bg-surface-elevated text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link lg:hidden"
     type="button"
+    :aria-label="readOnly ? '查看答疑记录' : '课程答疑'"
+    :title="readOnly ? '查看答疑记录' : '课程答疑'"
     @click="emit('open')"
   >
-    {{ readOnly ? '查看答疑记录' : '课程答疑' }}
+    <svg
+      aria-hidden="true"
+      class="size-6"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.7"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    >
+      <path d="M8 19 3 22V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4Z" />
+      <path d="M9.6 8.8a2.45 2.45 0 1 1 3.65 2.1C12.4 11.4 12 11.8 12 12.6M12 15.5h.01" />
+    </svg>
   </button>
   <button
     v-if="open && !expanded"
-    class="fixed inset-0 z-40 bg-ink/20 lg:hidden"
+    class="fixed inset-0 z-40 bg-ink/20 motion-safe:transition-opacity motion-safe:duration-[220ms] starting:opacity-0 lg:hidden"
+    :class="{ 'opacity-0': closing }"
     type="button"
     aria-label="关闭课程答疑"
-    @click="emit('close')"
+    @click="closeDrawer"
   />
   <aside
     ref="panel"
-    class="min-w-0 flex-col overflow-clip border border-hairline-strong bg-surface-elevated [container-type:size]"
+    class="min-w-0 flex-col overflow-clip border border-hairline-strong bg-surface-elevated [container-type:size] motion-safe:transition-transform"
     :class="
       expanded
-        ? 'flex h-dvh'
+        ? 'flex h-dvh max-lg:h-[calc(100dvh-2.75rem)]'
         : [
             'z-50 h-[85dvh] max-lg:[@media(max-height:30rem)]:h-dvh lg:sticky lg:top-[var(--course-question-offset)] lg:z-auto lg:h-[calc(100dvh-var(--course-question-offset))] lg:self-start',
             open ? 'fixed inset-x-0 bottom-0 flex' : 'hidden lg:flex',
           ]
     "
-    :style="{ '--course-question-offset': `${desktopOffset}px` }"
+    :style="{
+      '--course-question-offset': `${desktopOffset}px`,
+      translate: dragOffset ? `0 ${dragOffset}px` : undefined,
+      transitionDuration: dragOffset || closing ? '0s' : undefined,
+    }"
+    tabindex="-1"
     :role="expanded ? 'region' : 'dialog'"
     aria-label="课程选文答疑"
     @keydown="panelKeydown"
   >
     <header
-      class="flex shrink-0 flex-wrap items-center gap-2 border-b border-hairline p-4 [@container(height<26rem)]:py-2"
+      class="relative flex shrink-0 flex-wrap items-center gap-2 border-b border-hairline p-4 [@container(height<26rem)]:py-2"
+      :class="{ 'max-lg:touch-none max-lg:select-none': open && !expanded }"
+      @pointerdown="startDrag"
+      @pointermove="moveDrag"
+      @pointerup="finishDrag"
+      @pointercancel="resetDrag"
+      @lostpointercapture="resetDrag"
     >
+      <span
+        v-if="open && !expanded"
+        aria-hidden="true"
+        class="absolute top-2 left-1/2 h-1 w-10 -translate-x-1/2 rounded-full bg-muted lg:hidden"
+      />
       <h2 class="mr-auto text-section-title font-medium">结合原文提问</h2>
       <button
         type="button"
@@ -411,10 +529,10 @@ onBeforeUnmount(() => {
       </button>
       <button
         v-if="!expanded"
-        class="action-button px-3 lg:hidden"
+        class="sr-only focus-visible:not-sr-only focus-visible:action-button lg:hidden"
         type="button"
         aria-label="关闭答疑"
-        @click="emit('close')"
+        @click="closeDrawer"
       >
         关闭
       </button>

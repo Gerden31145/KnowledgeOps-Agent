@@ -18,7 +18,11 @@ const meta = computed(() => stateMeta[props.state])
 </script>
 
 <template>
-  <span class="text-base" :class="meta.className" :aria-label="`任务状态：${meta.label}`">
+  <span
+    class="text-status md:text-base"
+    :class="meta.className"
+    :aria-label="`任务状态：${meta.label}`"
+  >
     {{ meta.label }}
   </span>
 </template>

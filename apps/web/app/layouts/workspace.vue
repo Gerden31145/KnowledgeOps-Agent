@@ -11,6 +11,7 @@ const api = useSessionApi()
 const queryClient = useQueryClient()
 const loggingOut = ref(false)
 const logoutError = ref('')
+const failedAvatar = ref('')
 
 async function logout() {
   if (loggingOut.value) return
@@ -35,8 +36,6 @@ async function logout() {
 useHead({
   meta: [{ name: 'robots', content: 'noindex,nofollow' }],
 })
-
-const navigation = [{ label: '学习计划', to: '/app/plan' }]
 </script>
 
 <template>
@@ -50,7 +49,7 @@ const navigation = [{ label: '学习计划', to: '/app/plan' }]
 
     <header class="border-b border-hairline">
       <div
-        class="mx-auto flex min-h-16 max-w-7xl flex-col justify-center gap-3 px-4 py-3 sm:px-6 md:flex-row md:items-center md:justify-between lg:px-10"
+        class="mx-auto flex min-h-16 max-w-7xl items-center justify-between gap-3 px-4 py-2 sm:px-6 md:py-3 lg:px-10"
       >
         <NuxtLink
           class="inline-flex min-h-11 items-center font-display text-sm font-normal tracking-display uppercase focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-link"
@@ -58,30 +57,51 @@ const navigation = [{ label: '学习计划', to: '/app/plan' }]
         >
           KnowledgeOps
         </NuxtLink>
-        <nav aria-label="工作台导航">
-          <ul class="flex flex-wrap gap-2">
-            <li v-for="item in navigation" :key="item.to">
-              <NuxtLink
-                class="inline-flex min-h-11 items-center rounded-full border border-transparent px-5 font-mono text-caption tracking-label text-muted uppercase aria-[current=page]:border-ink aria-[current=page]:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
-                :to="item.to"
-              >
-                {{ item.label }}
-              </NuxtLink>
-            </li>
-          </ul>
-        </nav>
-        <div class="flex flex-wrap items-center gap-3">
-          <span class="max-w-48 truncate text-sm text-muted">{{ user?.githubLogin }}</span>
-          <NuxtLink v-if="!user" class="action-button" to="/login">登录</NuxtLink>
+        <NuxtLink v-if="!user" class="action-button" to="/login">登录</NuxtLink>
+        <div v-else class="flex items-center gap-3">
           <button
-            v-else
             type="button"
-            :disabled="loggingOut"
-            class="min-h-11 rounded-full border border-ink px-5 font-mono text-caption tracking-label disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-link"
-            @click="logout"
+            popovertarget="workspace-account"
+            :aria-label="`账户选项，${user.githubLogin}`"
+            class="grid size-11 cursor-pointer place-items-center rounded-full hover:bg-surface-elevated focus-visible:outline-2 focus-visible:outline-link"
           >
-            {{ loggingOut ? '正在退出…' : '退出登录' }}
+            <img
+              v-if="failedAvatar !== user.githubLogin"
+              :key="user.githubLogin"
+              :src="`https://github.com/${encodeURIComponent(user.githubLogin)}.png?size=80`"
+              alt=""
+              loading="lazy"
+              referrerpolicy="no-referrer"
+              class="size-9 rounded-full border border-hairline-strong"
+              @error="failedAvatar = user.githubLogin"
+            />
+            <span
+              v-else
+              class="grid size-9 place-items-center rounded-full border border-hairline-strong bg-surface-elevated"
+            >
+              {{ user.githubLogin.charAt(0).toUpperCase() }}
+            </span>
           </button>
+          <div
+            id="workspace-account"
+            :key="user.id"
+            popover="auto"
+            class="absolute inset-auto top-16 right-4 m-0 w-52 border border-hairline-strong bg-surface-soft px-4 text-ink sm:right-6 md:top-17 lg:right-[max(2.5rem,calc(50%_-_37.5rem))]"
+          >
+            <p class="truncate border-b border-hairline py-3 text-sm text-muted">
+              {{ user.githubLogin }}
+            </p>
+            <button
+              type="button"
+              class="min-h-11 w-full cursor-pointer text-left text-sm hover:underline focus-visible:outline-2 focus-visible:outline-link"
+              :disabled="loggingOut"
+              popovertarget="workspace-account"
+              popovertargetaction="hide"
+              @click="logout"
+            >
+              {{ loggingOut ? '正在退出…' : '退出登录' }}
+            </button>
+          </div>
         </div>
       </div>
       <p

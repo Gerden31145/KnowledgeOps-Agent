@@ -252,7 +252,7 @@ test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需�
     ),
   ).toBeNull()
 
-  async function answerChoices(correctCount: number) {
+  async function answerChoices(correctCount: number, mobile = false) {
     for (const [index, question] of validCourseLearningPackage.exercises.multipleChoice.entries()) {
       const correct = question.options.find((option) => option.id === question.correctOptionId)!
       const incorrect = question.options.find((option) => option.id !== question.correctOptionId)!
@@ -263,6 +263,10 @@ test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需�
           exact: true,
         })
         .check()
+      if (mobile) {
+        const last = index === validCourseLearningPackage.exercises.multipleChoice.length - 1
+        await page.getByRole('button', { name: last ? '继续 →' : '下一题 →', exact: true }).click()
+      }
     }
   }
 
@@ -321,7 +325,46 @@ test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需�
   await page.getByRole('button', { name: '重新作答', exact: true }).click()
   const callsBeforeSkip = f.questionUpstream.calls.length
   await page.setViewportSize({ width: 390, height: 844 })
-  await answerChoices(4)
+  const navigation = page.getByRole('navigation', { name: '选择题跳转' })
+  await navigation.evaluate((element) =>
+    element.scrollIntoView({ block: 'center', behavior: 'instant' }),
+  )
+  // 从题干区域左滑，再右滑返回，验证切题手势不会选中答案。
+  const touch = await page.context().newCDPSession(page)
+  await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true })
+  try {
+    for (const [from, to, number] of [
+      [300, 100, 2],
+      [100, 300, 1],
+    ] as const) {
+      const box = await navigation.boundingBox()
+      const y = Math.round(box!.y + box!.height + 28)
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: from, y }],
+      })
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: to, y }],
+      })
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      await expect(
+        navigation.getByRole('button', { name: `第 ${number} 题，未答` }),
+      ).toHaveAttribute('aria-current', 'step')
+    }
+  } finally {
+    await touch.send('Emulation.setTouchEmulationEnabled', { enabled: false })
+    await touch.detach()
+  }
+  await navigation.getByRole('button', { name: '第 4 题，未答' }).click()
+  await page.getByRole('button', { name: '继续 →', exact: true }).click()
+  await expect(page.getByText('第 1、2、3、4 题未答，点击上方题号补答。')).toBeVisible()
+  await navigation.getByRole('button', { name: '第 1 题，未答' }).click()
+  await answerChoices(4, true)
+  await expect(page.getByRole('heading', { name: '答题确认' })).toBeVisible()
+  await navigation.getByRole('button', { name: '第 4 题，已答' }).click()
+  await expect(page.getByRole('radio', { checked: true })).toHaveCount(1)
+  await page.getByRole('button', { name: '继续 →', exact: true }).click()
   await expect(followUp).toHaveValue('')
   await followUp.focus()
   await followUp.press('Tab')
@@ -396,9 +439,22 @@ test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需�
     true,
   )
   await page.getByRole('button', { name: '课程答疑', exact: true }).click()
-  await expect(page.getByRole('button', { name: '关闭答疑', exact: true })).toBeVisible()
+  const backdrop = page.getByRole('button', { name: '关闭课程答疑', exact: true })
+  await expect(backdrop).toBeVisible()
   await expect(page.getByText('微任务会在当前调用栈清空后', { exact: false }).last()).toBeVisible()
-  await page.getByRole('button', { name: '关闭答疑', exact: true }).click()
+  await backdrop.click({ position: { x: 16, y: 16 } })
+  await expect(page.getByRole('button', { name: '课程答疑', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '课程答疑', exact: true }).click()
+  const drawer = page.getByRole('dialog', { name: '课程选文答疑' })
+  // 入场期间抽屉仍在移动，等标题栏可稳定命中后再读取拖动起点。
+  const drawerHeader = drawer.locator('header').first()
+  await drawerHeader.hover()
+  const bounds = await drawerHeader.boundingBox()
+  expect(bounds).not.toBeNull()
+  await page.mouse.move(bounds!.x + bounds!.width / 2, bounds!.y + 10)
+  await page.mouse.down()
+  await page.mouse.move(bounds!.x + bounds!.width / 2, bounds!.y + 100, { steps: 6 })
+  await page.mouse.up()
   await expect(page.getByRole('button', { name: '课程答疑', exact: true })).toBeVisible()
 
   expect(

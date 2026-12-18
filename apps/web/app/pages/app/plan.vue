@@ -387,10 +387,35 @@ function errorMessage(error: unknown): string {
 
 <template>
   <div>
-    <header v-if="!plan.data.value" class="mb-8">
+    <div v-if="creating || explicit" class="flex justify-between">
+      <PlanBackLink to="/app/plan" />
+      <button
+        v-if="plan.data.value && plan.data.value.status !== 'ARCHIVED'"
+        type="button"
+        aria-label="更多计划操作"
+        popovertarget="plan-actions"
+        class="-mt-6 grid size-11 place-items-center text-xl text-muted focus-visible:outline-2 focus-visible:outline-link md:hidden"
+      >
+        ···
+      </button>
+    </div>
+    <header
+      v-if="!plan.data.value"
+      :class="
+        showingCollection ? 'mb-4 flex items-center justify-between max-md:-mt-3 md:mb-6' : 'mb-8'
+      "
+    >
       <h1 class="text-2xl font-medium leading-snug md:text-workspace-title">
         {{ canShowForm ? '想学些什么？' : '学习计划' }}
       </h1>
+      <NuxtLink
+        v-if="showingCollection"
+        class="action-button border-ink max-md:px-4 max-md:text-sm"
+        to="/app/plan?new=1"
+        aria-label="新建学习计划"
+      >
+        ＋ 新建
+      </NuxtLink>
       <p v-if="canShowForm" class="mt-3 text-reading text-body">
         我们将根据你的学习目标和实际情况，生成定制化的个人学习路线
       </p>
@@ -603,15 +628,9 @@ function errorMessage(error: unknown): string {
         :description="generationRun.error.value?.message ?? '请稍后重试。'"
         tone="warning"
       >
-        <template #actions
-          ><button
-            v-if="generationRun.canRefresh.value"
-            class="action-button"
-            @click="generationRun.refetch()"
-          >
-            重新读取</button
-          ><NuxtLink v-else class="action-button" to="/app/plan">返回学习计划</NuxtLink></template
-        >
+        <template v-if="generationRun.canRefresh.value" #actions>
+          <button class="action-button" @click="generationRun.refetch()">重新读取</button>
+        </template>
       </AsyncStatePanel>
       <AsyncStatePanel
         v-else-if="runIsActive"

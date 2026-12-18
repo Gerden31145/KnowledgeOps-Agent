@@ -3,7 +3,8 @@ import { test, expect } from './two-users.fixture.js'
 import { apiOrigin } from './environment.js'
 
 for (const width of [390, 1280]) {
-  test(`计划路线 ${width}px：展开当前任务、定位新解锁任务，重复读取不抢阅读位置`, async ({
+  const mobile = width === 390
+  test(`计划路线 ${width}px：任务详情折叠与定位，重复读取不抢阅读位置`, async ({
     users: { a, database },
   }, testInfo) => {
     await a.page.setViewportSize({ width, height: 900 })
@@ -26,7 +27,7 @@ for (const width of [390, 1280]) {
         stageId: task.stageId,
         position: 9,
         title: '接下来学习的任务',
-        description: '解锁后应自动展开的任务说明',
+        description: '新解锁的任务说明',
         estimatedMinutes: 15,
         state: 'BLOCKED',
         prerequisites: { create: { prerequisiteTaskId: a.taskId } },
@@ -38,8 +39,10 @@ for (const width of [390, 1280]) {
     const next = a.page.getByRole('article', { name: '接下来学习的任务', exact: true })
     const previous = a.page.getByRole('article', { name: '路线任务 0', exact: true })
     await expect(current).toHaveAttribute('aria-current', 'step')
-    await expect(current.getByText(task.description, { exact: true })).toBeVisible()
-    await expect(next.getByText('解锁后应自动展开的任务说明')).not.toBeVisible()
+    await expect(current.getByText(task.description, { exact: true })).toBeVisible({
+      visible: !mobile,
+    })
+    await expect(next.getByText('新解锁的任务说明')).not.toBeVisible()
     const refocus = () =>
       a.page.evaluate(() => {
         Object.defineProperty(document, 'visibilityState', {
@@ -53,15 +56,26 @@ for (const width of [390, 1280]) {
         })
         window.dispatchEvent(new Event('visibilitychange'))
       })
-    const nearViewportTop = async (card: typeof current) => {
+    const positioned = async (card: typeof current) => {
       const bounds = await card.boundingBox()
+      if (mobile) return bounds !== null && Math.abs(bounds.y + bounds.height / 2 - 450) < 25
       return bounds !== null && bounds.y >= 0 && bounds.y < 50
     }
-    await expect.poll(() => nearViewportTop(current)).toBe(true)
+    await expect.poll(() => positioned(current)).toBe(true)
+    if (mobile) {
+      await current.getByRole('button', { name: '查看详情' }).click()
+      await expect(current.getByText(task.description, { exact: true })).toBeVisible()
+      await current.getByRole('button', { name: '收起详情' }).click()
+      await expect(current.getByText(task.description, { exact: true })).toBeHidden()
+    }
     await expect(previous.getByText('路线任务 0 的详细说明')).not.toBeVisible()
-    await previous.getByRole('button', { name: '展开路线任务 0的描述' }).click()
+    await previous
+      .getByRole('button', { name: mobile ? '查看详情' : '展开路线任务 0的描述' })
+      .click()
     await expect(previous.getByText('路线任务 0 的详细说明')).toBeVisible()
-    await previous.getByRole('button', { name: '收起路线任务 0的描述' }).click()
+    await previous
+      .getByRole('button', { name: mobile ? '收起详情' : '收起路线任务 0的描述' })
+      .click()
     await expect(previous.getByText('路线任务 0 的详细说明')).not.toBeVisible()
 
     // 此用例只合成最终业务状态；真实验收解锁仍由 learning-flow 用例覆盖。
@@ -72,9 +86,9 @@ for (const width of [390, 1280]) {
     await refocus()
     await expect(next).toHaveAttribute('aria-current', 'step', { timeout: 20_000 })
     await expect(next.getByText('接下来学习', { exact: true })).toBeVisible()
-    await expect(next.getByText('解锁后应自动展开的任务说明')).toBeVisible()
+    await expect(next.getByText('新解锁的任务说明')).toBeVisible({ visible: !mobile })
     await expect(current.getByText(task.description, { exact: true })).not.toBeVisible()
-    await expect.poll(() => nearViewportTop(next)).toBe(true)
+    await expect.poll(() => positioned(next)).toBe(true)
     expect(await a.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     )

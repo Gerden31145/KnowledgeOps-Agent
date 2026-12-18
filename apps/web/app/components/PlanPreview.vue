@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   CURRENT_TASK_STATES,
   type PlanDetailResponse,
@@ -9,6 +9,23 @@ const props = defineProps<{ busy?: boolean; archiveBusy?: boolean; plan: PlanDet
 const emit = defineEmits<{ confirm: []; archive: [] }>()
 const root = ref<HTMLElement | null>(null)
 const confirmingArchive = ref(false)
+const keepPlanButton = ref<HTMLButtonElement | null>(null)
+async function requestArchive() {
+  confirmingArchive.value = true
+  await nextTick()
+  keepPlanButton.value?.focus()
+}
+const mobile = ref(false)
+let compactViewport: MediaQueryList | undefined
+function updateViewport() {
+  mobile.value = Boolean(compactViewport?.matches)
+}
+onMounted(() => {
+  compactViewport = window.matchMedia('(width < 48rem)')
+  updateViewport()
+  compactViewport.addEventListener('change', updateViewport)
+})
+onUnmounted(() => compactViewport?.removeEventListener('change', updateViewport))
 watch(
   () => props.plan.id,
   () => {
@@ -31,10 +48,10 @@ const currentTaskId = computed(() =>
 )
 const expandedTasks = ref(new Set<string>())
 function isExpanded(task: PlanTaskSummary) {
-  return task.id === currentTaskId.value || expandedTasks.value.has(task.id)
+  return (!mobile.value && task.id === currentTaskId.value) || expandedTasks.value.has(task.id)
 }
 function toggleDescription(task: PlanTaskSummary) {
-  if (task.id === currentTaskId.value) return
+  if (!mobile.value && task.id === currentTaskId.value) return
   if (expandedTasks.value.has(task.id)) expandedTasks.value.delete(task.id)
   else expandedTasks.value.add(task.id)
 }
@@ -63,11 +80,15 @@ watch(
       const card = element.querySelector<HTMLElement>(`[id="plan-task-${taskId}"]`)
       if (cancelled || !card) return
       scrolledTarget = target
+      if (mobile.value) {
+        const bounds = card.getBoundingClientRect()
+        if (bounds.top >= 0 && bounds.bottom <= window.innerHeight) return
+      }
       card.scrollIntoView({
         behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
           ? 'instant'
           : 'smooth',
-        block: 'start',
+        block: mobile.value ? 'center' : 'start',
       })
     })
   },
@@ -109,29 +130,31 @@ function action(task: PlanTaskSummary) {
 </script>
 <template>
   <section ref="root" aria-labelledby="plan-preview-title">
-    <header class="border-b border-hairline pb-6">
-      <p class="text-base text-muted">
-        {{
-          plan.status === 'DRAFT'
-            ? '计划预览 · 待确认'
-            : plan.status === 'ARCHIVED'
-              ? '历史计划 · 已取消'
-              : '学习计划'
-        }}
+    <header class="border-hairline md:border-b md:pb-6">
+      <p
+        v-if="plan.status === 'DRAFT' || plan.status === 'ARCHIVED'"
+        class="mb-3 text-sm text-muted md:text-base"
+      >
+        {{ plan.status === 'DRAFT' ? '计划预览 · 待确认' : '历史计划 · 已取消' }}
       </p>
       <h1
         id="plan-preview-title"
-        class="mt-3 text-2xl font-medium leading-snug md:text-workspace-title"
+        class="break-words text-xl font-medium leading-snug md:text-workspace-title"
       >
         {{ plan.goal.title }}
       </h1>
-      <p class="mt-4 text-base text-body">
-        截止 {{ plan.goal.deadline }} · 每周 {{ plan.goal.weeklyMinutes }} 分钟 · 已完成
-        {{ completed }} / {{ tasks.length }} 个任务
+      <p class="mt-2 text-sm text-muted md:mt-4 md:text-base md:text-body">
+        截止 {{ plan.goal.deadline }} · 每周 {{ plan.goal.weeklyMinutes }} 分钟
+        <span class="hidden md:inline">· 已完成 {{ completed }} / {{ tasks.length }} 个任务</span>
       </p>
+      <PlanProgress class="mt-2 md:hidden" :completed="completed" :total="tasks.length" />
       <div v-if="plan.status === 'DRAFT'" class="mt-5">
         <p class="text-base text-muted">先查看各阶段的安排和验收标准，确认后即可开始学习。</p>
-        <button class="action-button mt-4 border-ink" :disabled="busy" @click="$emit('confirm')">
+        <button
+          class="action-button mt-4 border-ink max-md:text-sm"
+          :disabled="busy"
+          @click="$emit('confirm')"
+        >
           {{ busy ? '确认中…' : '确认并开始' }}
         </button>
       </div>
@@ -141,23 +164,39 @@ function action(task: PlanTaskSummary) {
       >
         这份计划已取消。课程、练习和学习记录仍可查看，但不能继续学习或提交新内容。
       </p>
-      <div v-else class="mt-6 border-t border-hairline pt-5">
+      <div v-else class="md:mt-6 md:border-t md:border-hairline md:pt-5">
+        <div
+          id="plan-actions"
+          popover="auto"
+          class="absolute inset-auto top-30 right-4 m-0 border border-hairline-strong bg-surface-soft sm:right-6 md:hidden"
+        >
+          <button
+            type="button"
+            class="min-h-11 px-5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-link"
+            popovertarget="plan-actions"
+            popovertargetaction="hide"
+            @click="requestArchive"
+          >
+            取消计划
+          </button>
+        </div>
         <button
           v-if="!confirmingArchive"
-          class="action-button text-muted"
+          class="action-button text-muted max-md:hidden"
           type="button"
-          @click="confirmingArchive = true"
+          @click="requestArchive"
         >
           取消计划
         </button>
-        <div v-else aria-label="确认取消学习计划" role="group">
+        <div v-else class="max-md:mt-4" aria-label="确认取消学习计划" role="group">
           <p class="text-base font-medium text-ink">确定取消这份学习计划吗？</p>
-          <p class="mt-2 max-w-2xl text-base text-body">
+          <p class="mt-2 max-w-2xl text-description text-body md:text-base">
             取消后不能恢复或继续学习，已保存的课程、练习和历史记录会保留为只读。
           </p>
           <div class="mt-4 flex flex-wrap gap-3">
             <button
-              class="action-button"
+              ref="keepPlanButton"
+              class="action-button max-md:text-sm"
               type="button"
               :disabled="archiveBusy"
               @click="confirmingArchive = false"
@@ -165,7 +204,7 @@ function action(task: PlanTaskSummary) {
               保留计划
             </button>
             <button
-              class="action-button border-warning text-warning"
+              class="action-button border-warning text-warning max-md:text-sm"
               type="button"
               :disabled="archiveBusy"
               @click="emit('archive')"
@@ -176,31 +215,42 @@ function action(task: PlanTaskSummary) {
         </div>
       </div>
     </header>
-    <h2 class="mt-8 text-section-title font-medium">完整学习路线</h2>
+    <h2 class="mt-6 text-lg font-medium md:mt-8 md:text-section-title">
+      <span class="hidden md:inline">完整</span>学习路线
+    </h2>
     <p v-if="tasks.length && completed === tasks.length" class="mt-3 text-base text-body">
       全部任务已通过，可以展开任务回顾学习成果。
     </p>
     <ol class="mt-2">
       <li v-for="({ task, stage, startsStage }, index) in entries" :key="task.id">
-        <div v-if="startsStage" class="relative py-5 pl-11 sm:pl-16">
+        <div v-if="startsStage" class="relative py-3 md:py-5 md:pl-16">
           <span
             v-if="index > 0"
             aria-hidden="true"
-            class="absolute inset-y-0 left-3 border-l border-hairline-strong"
+            class="absolute inset-y-0 left-3 hidden border-l border-hairline-strong md:block"
           />
           <div class="flex flex-wrap items-baseline justify-between gap-2">
-            <h3 class="min-w-0 break-words text-xl font-medium">
-              <span class="mr-3 text-muted">{{ String(stage.position + 1).padStart(2, '0') }}</span>
-              {{ stage.title }}
+            <h3
+              class="flex min-w-0 break-words text-base font-medium leading-snug md:block md:text-xl"
+            >
+              <span class="mr-2 text-muted md:mr-3">{{
+                String(stage.position + 1).padStart(2, '0')
+              }}</span>
+              <span class="min-w-0">{{ stage.title }}</span>
             </h3>
-            <span class="shrink-0 text-base text-muted">{{ stage.tasks.length }} 个任务</span>
+            <span
+              class="shrink-0 text-sm text-muted md:text-base"
+              :class="{ 'max-md:hidden': stage.tasks.length === 1 }"
+            >
+              {{ stage.tasks.length }} 个任务
+            </span>
           </div>
         </div>
-        <div class="relative pl-11 sm:pl-16" :class="index < entries.length - 1 ? 'pb-5' : ''">
+        <div class="relative md:pl-16" :class="index < entries.length - 1 ? 'pb-3 md:pb-5' : ''">
           <span
             v-if="entries.length > 1"
             aria-hidden="true"
-            class="absolute left-3 border-l border-hairline-strong"
+            class="absolute left-3 hidden border-l border-hairline-strong md:block"
             :class="[
               index === 0 ? 'top-8' : 'top-0',
               index === entries.length - 1 ? 'h-8' : 'bottom-0',
@@ -208,7 +258,7 @@ function action(task: PlanTaskSummary) {
           />
           <span
             aria-hidden="true"
-            class="absolute top-8 left-0 flex size-6 -translate-y-1/2 items-center justify-center rounded-full border bg-canvas"
+            class="absolute top-8 left-0 hidden size-6 -translate-y-1/2 items-center justify-center rounded-full border bg-canvas md:flex"
             :class="
               task.state === 'PASSED' || task.id === currentTaskId ? 'border-ink' : 'border-muted'
             "
@@ -232,28 +282,36 @@ function action(task: PlanTaskSummary) {
             :id="`plan-task-${task.id}`"
             :aria-labelledby="`plan-task-title-${task.id}`"
             :aria-current="task.id === currentTaskId ? 'step' : undefined"
-            class="scroll-mt-6 rounded-lg border p-4 transition-colors motion-reduce:transition-none sm:p-6"
+            class="scroll-mt-6 rounded-lg border p-4 transition-colors motion-reduce:transition-none md:p-6"
             :class="
               task.id === currentTaskId
                 ? 'border-muted bg-surface-elevated'
                 : 'border-hairline-strong bg-surface-soft'
             "
           >
-            <div class="flex flex-wrap items-start justify-between gap-3">
-              <div class="min-w-0 flex-1">
-                <p v-if="task.id === currentTaskId" class="mb-2 text-base text-body">
+            <div
+              class="grid grid-cols-[1fr_auto] items-start gap-x-3 gap-y-1 md:flex md:flex-wrap md:justify-between"
+            >
+              <div class="contents min-w-0 flex-1 md:block">
+                <p
+                  v-if="task.id === currentTaskId"
+                  class="text-status text-body md:mb-2 md:text-base"
+                >
                   {{ task.state === 'READY' ? '接下来学习' : '当前任务' }}
                 </p>
-                <h4 :id="`plan-task-title-${task.id}`" class="break-words text-xl font-medium">
+                <h4
+                  :id="`plan-task-title-${task.id}`"
+                  class="col-span-2 row-start-2 break-words text-base font-medium leading-snug md:text-xl"
+                >
                   {{ task.title }}
                 </h4>
               </div>
-              <div class="flex shrink-0 items-center gap-2">
+              <div class="col-start-2 row-start-1 flex shrink-0 items-center gap-2">
                 <TaskStateLabel :state="task.state" />
                 <button
                   v-if="task.id !== currentTaskId"
                   type="button"
-                  class="flex size-11 items-center justify-center rounded-full text-body hover:bg-surface-elevated hover:text-ink focus-visible:outline-2 focus-visible:outline-link"
+                  class="hidden size-11 items-center justify-center rounded-full text-body hover:bg-surface-elevated hover:text-ink focus-visible:outline-2 focus-visible:outline-link md:flex"
                   :aria-label="`${isExpanded(task) ? '收起' : '展开'}${task.title}的描述`"
                   :aria-expanded="isExpanded(task)"
                   :aria-controls="`plan-task-description-${task.id}`"
@@ -277,14 +335,16 @@ function action(task: PlanTaskSummary) {
                 </button>
               </div>
             </div>
-            <p class="mt-3 text-base text-muted">
-              预计 {{ task.estimatedMinutes }} 分钟 ·
-              {{ task.prerequisiteTaskIds.length }} 项前置任务
+            <p class="mt-1 text-sm text-muted md:mt-3 md:text-base">
+              预计 {{ task.estimatedMinutes }} 分钟
+              <span :class="{ 'max-md:hidden': !task.prerequisiteTaskIds.length }">
+                · {{ task.prerequisiteTaskIds.length }} 项前置任务
+              </span>
             </p>
             <p
               v-show="isExpanded(task)"
               :id="`plan-task-description-${task.id}`"
-              class="mt-4 whitespace-pre-line break-words text-reading text-body"
+              class="mt-3 whitespace-pre-line break-words text-description text-body md:mt-4 md:text-reading"
             >
               {{ task.description }}
             </p>
@@ -311,10 +371,32 @@ function action(task: PlanTaskSummary) {
             <p v-if="task.state === 'VERIFYING'" class="mt-3 text-base text-body">
               正在验收你的提交，结果会自动更新。
             </p>
-            <div v-if="plan.status !== 'DRAFT'" class="mt-5 flex flex-wrap gap-3">
+            <div
+              class="mt-3 flex flex-wrap items-center justify-between gap-2 md:mt-5"
+              :class="{ 'md:hidden': plan.status === 'DRAFT' }"
+            >
+              <button
+                type="button"
+                class="flex min-h-11 items-center gap-1 text-sm text-body focus-visible:outline-2 focus-visible:outline-link md:hidden"
+                :aria-expanded="isExpanded(task)"
+                :aria-controls="`plan-task-description-${task.id}`"
+                @click="toggleDescription(task)"
+              >
+                {{ isExpanded(task) ? '收起详情' : '查看详情' }}
+                <svg
+                  aria-hidden="true"
+                  class="size-4"
+                  :class="{ 'rotate-180': isExpanded(task) }"
+                  viewBox="0 0 20 20"
+                  fill="none"
+                >
+                  <path d="m5 8 5 5 5-5" stroke="currentColor" stroke-width="1.5" />
+                </svg>
+              </button>
               <NuxtLink
+                v-if="plan.status !== 'DRAFT'"
                 :to="taskLink(task)"
-                class="action-button"
+                class="action-button max-md:px-3 max-md:text-sm"
                 :class="task.id === currentTaskId ? 'border-ink' : ''"
                 >{{ action(task) }}</NuxtLink
               >
@@ -325,7 +407,7 @@ function action(task: PlanTaskSummary) {
               >
                 查看步骤与验收标准
               </summary>
-              <div class="grid gap-6 py-3 text-reading sm:grid-cols-2">
+              <div class="grid gap-6 py-3 text-description sm:grid-cols-2 md:text-reading">
                 <div>
                   <h5 class="font-medium">建议步骤</h5>
                   <ol class="mt-3 list-decimal space-y-2 pl-5 text-body">

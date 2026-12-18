@@ -245,12 +245,16 @@ onMounted(() => {
 
 <template>
   <section
-    class="border border-hairline-strong bg-surface-soft p-5"
+    class="min-w-0 scroll-mt-14 lg:border lg:border-hairline-strong lg:bg-surface-soft lg:p-5"
     aria-labelledby="exercise-title"
   >
-    <p class="font-mono text-caption tracking-label text-muted uppercase">COURSE PRACTICE</p>
-    <h2 id="exercise-title" class="mt-2 text-section-title font-medium">练习与验收</h2>
-    <p class="mt-2 text-base text-body">
+    <p class="hidden font-mono text-caption tracking-label text-muted uppercase lg:block">
+      COURSE PRACTICE
+    </p>
+    <h2 id="exercise-title" class="mt-2 text-section-title font-medium max-lg:sr-only">
+      练习与验收
+    </h2>
+    <p class="mt-2 hidden text-base text-body lg:block">
       4 道选择题必答，至少答对 3 道即可通过。开放追问选做，AI
       点评不影响验收。即使跳过，通过课程后也能查看参考答案。
     </p>
@@ -288,27 +292,40 @@ onMounted(() => {
         >
           此次提交按旧规则验收，当时还需通过开放追问。重新作答时只看选择题成绩。
         </p>
+        <nav class="mt-4 flex gap-3 lg:hidden" aria-label="查看各题结果">
+          <a
+            v-for="(result, index) in latest.report.multipleChoice"
+            :key="result.questionId"
+            :href="`#exercise-result-${index}`"
+            :aria-label="`第 ${index + 1} 题，${result.correct ? '正确' : '错误'}`"
+            class="flex size-11 items-center justify-center rounded-full border text-sm focus-visible:outline-2 focus-visible:outline-link"
+            :class="result.correct ? 'text-success' : 'text-error'"
+          >
+            {{ index + 1 }} {{ result.correct ? '✓' : '×' }}
+          </a>
+        </nav>
         <div class="mt-4 space-y-4">
           <article
             v-for="(result, index) in latest.report.multipleChoice"
+            :id="`exercise-result-${index}`"
             :key="`${latest.id}:${result.questionId}`"
-            class="border-t border-hairline pt-4 wrap-anywhere"
+            class="scroll-mt-14 border-t border-hairline pt-4 wrap-anywhere"
           >
-            <h3 class="text-base font-medium text-ink">
-              {{ index + 1 }}.
-              {{
+            <h3 class="mb-2 text-sm text-muted">第 {{ index + 1 }} 题</h3>
+            <CourseRichText
+              :text="
                 exercises.multipleChoice.find((question) => question.id === result.questionId)
-                  ?.prompt
-              }}
-            </h3>
-            <p
+                  ?.prompt ?? ''
+              "
+              class="text-base font-medium [&>p]:text-ink"
+            />
+            <div
               class="mt-2 text-base font-medium"
               :class="result.correct ? 'text-success' : 'text-error'"
             >
-              {{ result.correct ? '回答正确' : '回答错误' }}：{{
-                optionText(result.questionId, result.selectedOptionId)
-              }}
-            </p>
+              {{ result.correct ? '回答正确' : '回答错误' }}
+              <CourseRichText :text="optionText(result.questionId, result.selectedOptionId)" />
+            </div>
             <details class="group mt-2">
               <summary
                 class="min-h-11 w-fit cursor-pointer py-3 text-sm text-link focus-visible:outline-2 focus-visible:outline-link"
@@ -317,9 +334,7 @@ onMounted(() => {
                 <span class="group-open:hidden">查看解析</span>
                 <span class="hidden group-open:inline">收起解析</span>
               </summary>
-              <p class="whitespace-pre-line text-base leading-7 text-body">
-                {{ result.explanation }}
-              </p>
+              <CourseRichText :text="result.explanation" class="text-base leading-7" />
             </details>
           </article>
         </div>
@@ -376,72 +391,60 @@ onMounted(() => {
         </button>
       </div>
 
-      <form v-if="showForm && !active" class="mt-5" @submit.prevent="submitAnswers">
-        <fieldset
-          v-for="(question, index) in exercises.multipleChoice"
-          :key="question.id"
-          class="border-t border-hairline py-4"
+      <form v-if="showForm && !active" class="lg:mt-5" @submit.prevent="submitAnswers">
+        <CourseExerciseQuestions
+          :key="taskId"
+          v-model="selected"
+          :questions="exercises.multipleChoice"
           :disabled="submit.isPending.value"
         >
-          <legend class="text-base font-medium text-ink">
-            {{ index + 1 }}. {{ question.prompt }}
-          </legend>
-          <label
-            v-for="option in question.options"
-            :key="option.id"
-            class="mt-2 flex min-h-11 cursor-pointer items-start gap-3 text-base text-body"
+          <div class="mt-4 flex flex-wrap items-center justify-between gap-x-4">
+            <p id="follow-up-hint" class="text-sm text-muted">开放追问（选做）</p>
+            <label class="flex min-h-11 cursor-pointer items-center gap-2 text-base text-body">
+              <input
+                v-model="skipFollowUp"
+                type="checkbox"
+                :disabled="submit.isPending.value"
+                @change="validationIssue = ''"
+              />
+              跳过本题
+            </label>
+          </div>
+          <label for="follow-up-answer" class="mt-1 block text-base font-medium text-ink">{{
+            exercises.followUp.prompt
+          }}</label>
+          <p v-if="skipFollowUp" class="mt-2 text-sm text-muted">
+            本次只提交选择题。取消勾选可继续作答。
+          </p>
+          <textarea
+            v-show="!skipFollowUp"
+            id="follow-up-answer"
+            v-model="followUpAnswer"
+            aria-describedby="follow-up-hint"
+            class="mt-2 min-h-32 w-full resize-y border border-hairline-strong bg-transparent p-3 text-base text-ink outline-none focus:border-link"
+            maxlength="8000"
+            :disabled="skipFollowUp || submit.isPending.value"
+          />
+          <p v-if="storageIssue" class="mt-2 text-sm text-warning" role="alert">
+            {{ storageIssue }}
+          </p>
+          <p
+            v-if="validationIssue || submit.error.value"
+            class="mt-2 text-sm text-warning"
+            role="alert"
           >
-            <input
-              v-model="selected[question.id]"
-              type="radio"
-              :name="`exercise-${question.id}`"
-              :value="option.id"
-            />
-            <span>{{ option.text }}</span>
-          </label>
-        </fieldset>
-        <div class="mt-4 flex flex-wrap items-center justify-between gap-x-4">
-          <p id="follow-up-hint" class="text-sm text-muted">开放追问（选做）</p>
-          <label class="flex min-h-11 cursor-pointer items-center gap-2 text-base text-body">
-            <input
-              v-model="skipFollowUp"
-              type="checkbox"
-              :disabled="submit.isPending.value"
-              @change="validationIssue = ''"
-            />
-            跳过本题
-          </label>
-        </div>
-        <label for="follow-up-answer" class="mt-1 block text-base font-medium text-ink">{{
-          exercises.followUp.prompt
-        }}</label>
-        <p v-if="skipFollowUp" class="mt-2 text-sm text-muted">
-          本次只提交选择题。取消勾选可继续作答。
-        </p>
-        <textarea
-          v-show="!skipFollowUp"
-          id="follow-up-answer"
-          v-model="followUpAnswer"
-          aria-describedby="follow-up-hint"
-          class="mt-2 min-h-32 w-full resize-y border border-hairline-strong bg-transparent p-3 text-base text-ink outline-none focus:border-link"
-          maxlength="8000"
-          :disabled="skipFollowUp || submit.isPending.value"
-        />
-        <p v-if="storageIssue" class="mt-2 text-sm text-warning" role="alert">{{ storageIssue }}</p>
-        <p
-          v-if="validationIssue || submit.error.value"
-          class="mt-2 text-sm text-warning"
-          role="alert"
-        >
-          {{ validationIssue || submit.error.value?.message }}
-        </p>
-        <button
-          class="action-button mt-4 w-full border-ink"
-          type="submit"
-          :disabled="submit.isPending.value"
-        >
-          {{ submit.isPending.value ? '正在提交…' : submit.error.value ? '重试提交' : '提交练习' }}
-        </button>
+            {{ validationIssue || submit.error.value?.message }}
+          </p>
+          <button
+            class="action-button mt-4 w-full border-ink"
+            type="submit"
+            :disabled="submit.isPending.value"
+          >
+            {{
+              submit.isPending.value ? '正在提交…' : submit.error.value ? '重试提交' : '提交练习'
+            }}
+          </button>
+        </CourseExerciseQuestions>
       </form>
     </template>
   </section>
