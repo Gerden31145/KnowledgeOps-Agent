@@ -4,6 +4,19 @@ import { describe, expect, it } from 'vitest'
 import { sanitizeSentryEvent } from '../src/sentry-privacy.js'
 
 describe('Sentry event privacy', () => {
+  it.each([
+    ['worker', 'Error'],
+    ['api', 'CourseGenerationFailure'],
+    ['web', 'CourseGenerationFailure'],
+  ])('strips course diagnostics for %s and %s', (service, type) => {
+    const event = sanitizeSentryEvent({
+      type: undefined,
+      tags: { service, validationPath: 'private', errorCode: 'private', model: 'private' },
+      exception: { values: [{ type }] },
+    })
+    expect(event.tags).toEqual({ service })
+  })
+
   it('keeps release, user UUID, request ID and stack location without content or credentials', () => {
     const event: ErrorEvent = {
       type: undefined,

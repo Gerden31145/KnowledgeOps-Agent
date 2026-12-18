@@ -66,6 +66,57 @@ export class InvalidCourseGenerationRequestError extends Error {
 
 export class InvalidCourseGenerationOutputError extends Error {
   override readonly name = 'InvalidCourseGenerationOutputError'
+
+  constructor(readonly diagnostic: CourseOutputDiagnostic) {
+    super('Invalid course learning package')
+  }
+}
+
+export interface CourseOutputDiagnostic {
+  failureType:
+    'TRUNCATED' | 'JSON_PARSE' | 'SCHEMA_VALIDATION' | 'PARSER_REJECTED' | 'KNOWLEDGE_REFERENCE'
+  finishReason?: string
+  schemaIssues?: { path: string; code: string }[]
+}
+
+// Only report static schema fields and array indices. Unknown keys and issue messages can contain model text.
+const courseFields = new Set([
+  'sections',
+  'id',
+  'title',
+  'explanation',
+  'scenario',
+  'example',
+  'misconception',
+  'exercises',
+  'multipleChoice',
+  'knowledgePointId',
+  'prompt',
+  'options',
+  'text',
+  'correctOptionId',
+  'followUp',
+  'knowledgePointIds',
+  'rubric',
+  'referenceAnswer',
+])
+
+export function courseSchemaDiagnostic(error: z.core.$ZodError): CourseOutputDiagnostic {
+  return {
+    failureType: 'SCHEMA_VALIDATION',
+    schemaIssues: error.issues.slice(0, 5).map(({ path, code }) => ({
+      path:
+        path
+          .slice(0, 8)
+          .map((part) =>
+            typeof part === 'number' || (typeof part === 'string' && courseFields.has(part))
+              ? part
+              : '?',
+          )
+          .join('.') || '<root>',
+      code,
+    })),
+  }
 }
 
 export type CourseGenerationRequest = z.infer<typeof courseGenerationRequestSchema>
@@ -99,7 +150,8 @@ export async function generateCourseCandidate(
   const response = unwrapModelCallResponse(await port.generate(parsedRequest.data, options))
   options?.onUsage?.(response.usage)
   const parsedCandidate = schema.safeParse(response.candidate)
-  if (!parsedCandidate.success) throw new InvalidCourseGenerationOutputError()
+  if (!parsedCandidate.success)
+    throw new InvalidCourseGenerationOutputError(courseSchemaDiagnostic(parsedCandidate.error))
 
   const knowledgePointIds = new Set(
     parsedRequest.data.course.knowledgePoints.map((point) => point.id),
@@ -109,7 +161,7 @@ export async function generateCourseCandidate(
     ...parsedCandidate.data.exercises.followUp.knowledgePointIds,
   ]
   if (referencedIds.some((id) => !knowledgePointIds.has(id)))
-    throw new InvalidCourseGenerationOutputError()
+    throw new InvalidCourseGenerationOutputError({ failureType: 'KNOWLEDGE_REFERENCE' })
 
   return parsedCandidate.data
 }

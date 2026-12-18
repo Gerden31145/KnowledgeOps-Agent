@@ -44,6 +44,7 @@ export {
   type CourseGenerationOutput,
   type CourseGenerationPort,
   type CourseGenerationRequest,
+  type CourseOutputDiagnostic,
 } from './course-generation/course-generation.js'
 export {
   CourseGenerationModelError,

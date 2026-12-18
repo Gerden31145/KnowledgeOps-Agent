@@ -1,12 +1,15 @@
 import {
   courseGenerationRequestSchema,
   type CourseGenerationRequest,
+  type CourseOutputDiagnostic,
 } from '@knowledgeops/agent-core'
 import {
   isPlanGenerationRunTerminalState,
   type PlanGenerationRunState,
 } from '@knowledgeops/contracts'
 import { Prisma, type DatabaseClient } from '@knowledgeops/database'
+import { captureNodeException } from '@knowledgeops/observability'
+import { Logger } from '@nestjs/common'
 
 import {
   buildModelAccounting,
@@ -35,9 +38,12 @@ export interface CourseGenerationRunFailure {
   code: string
   message: string
   status: 'FAILED' | 'TIMED_OUT'
+  diagnostic?: CourseOutputDiagnostic | undefined
 }
 
 export class CourseGenerationRunRepository {
+  private readonly logger = new Logger(CourseGenerationRunRepository.name)
+
   constructor(
     private readonly database: DatabaseClient,
     private readonly appVersion = 'development',
@@ -230,11 +236,12 @@ export class CourseGenerationRunRepository {
         },
       })
       if (updated.count === 1) {
-        await tx.courseGenerationRun.update({
+        const { modelName } = await tx.courseGenerationRun.update({
           where: { id: generationRunId },
           data: { course: { update: { status: 'FAILED' } } },
+          select: { modelName: true },
         })
-        return { status: 'RECORDED' as const, runStatus: failure.status }
+        return { status: 'RECORDED' as const, runStatus: failure.status, modelName }
       }
       const current = await tx.courseGenerationRun.findUnique({
         where: { id: generationRunId },
@@ -245,7 +252,54 @@ export class CourseGenerationRunRepository {
         runStatus: current?.status ?? ('FAILED' as const),
       }
     })
-    return result
+    // Only the writer that committed this terminal transition reports it, including timeout sweeps.
+    if (result.status === 'RECORDED') {
+      this.reportFailure(generationRunId, failure, result.modelName, accounting)
+    }
+    return { status: result.status, runStatus: result.runStatus }
+  }
+
+  private reportFailure(
+    generationRunId: string,
+    failure: CourseGenerationRunFailure,
+    model: string,
+    accounting: ModelAccounting,
+  ) {
+    const { code: errorCode, diagnostic } = failure
+    const issue = diagnostic?.schemaIssues?.[0]
+    const outputTokens = accounting.usage?.outputTokens
+    try {
+      this.logger.error({
+        event: 'course_generation_failed',
+        generationRunId,
+        errorCode,
+        status: failure.status,
+        model,
+        outputTokens,
+        diagnostic,
+      })
+    } catch {
+      // A broken log sink must not prevent the independent Sentry notification.
+    }
+    try {
+      // Never forward the provider exception, its cause chain, issue messages or response body.
+      const event = new Error()
+      event.name = 'CourseGenerationFailure'
+      captureNodeException(event, {
+        service: 'worker',
+        generationRunId,
+        courseFailure: {
+          errorCode,
+          model,
+          ...(outputTokens !== undefined ? { outputTokens: String(outputTokens) } : {}),
+          ...(diagnostic ? { failureType: diagnostic.failureType } : {}),
+          ...(diagnostic?.finishReason ? { finishReason: diagnostic.finishReason } : {}),
+          ...(issue ? { validationPath: issue.path, validationCode: issue.code } : {}),
+        },
+      })
+    } catch {
+      // The business failure has committed. Do not trigger a queue retry for a monitoring error.
+    }
   }
 
   async timeoutExpired(limit: number, now: Date): Promise<readonly string[]> {

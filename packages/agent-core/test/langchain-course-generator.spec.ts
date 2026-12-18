@@ -27,6 +27,68 @@ function requestWithPrompt(promptVersion: string) {
   }
 }
 
+describe('course output diagnostics', () => {
+  it.each([
+    ['stop', 'SCHEMA_VALIDATION', JSON.stringify(legacyCourseLearningPackage)],
+    ['stop', 'JSON_PARSE', '{"private-answer":'],
+    ['length', 'TRUNCATED', undefined],
+    ['private-reason', 'PARSER_REJECTED', JSON.stringify(validCourseLearningPackage)],
+  ])('classifies %s responses as %s without retrying', async (reason, failureType, content) => {
+    const { factory, invoke } = createModelFactory()
+    invoke.mockResolvedValue({
+      parsed: null,
+      raw: {
+        content,
+        response_metadata: { finish_reason: reason },
+        usage_metadata: { input_tokens: 10, output_tokens: 20, total_tokens: 30 },
+      },
+    })
+    const generator = new LangChainCourseGenerator(
+      { apiKey: 'fixture-key', structuredOutputMethod: 'jsonMode' },
+      factory,
+    )
+    const result = generator.generate(validCourseGenerationRequest)
+    await expect(result).rejects.toMatchObject({
+      code: 'MODEL_OUTPUT_INVALID',
+      usage: { inputTokens: 10, outputTokens: 20, totalTokens: 30 },
+      diagnostic: {
+        failureType,
+        finishReason: reason === 'private-reason' ? 'unknown' : reason,
+        ...(failureType === 'SCHEMA_VALIDATION'
+          ? {
+              schemaIssues: [{ path: 'exercises.followUp.referenceAnswer', code: 'invalid_type' }],
+            }
+          : {}),
+      },
+    })
+    expect(invoke).toHaveBeenCalledOnce()
+  })
+
+  it('keeps bounded issue codes and schema paths without unknown keys or content', async () => {
+    const { factory, invoke } = createModelFactory()
+    invoke.mockResolvedValue({
+      parsed: { sections: Array(8).fill({ 'private-key': 'private-content' }) },
+      raw: { content: 'private-content', response_metadata: { finish_reason: 'private-reason' } },
+    })
+    const generator = new LangChainCourseGenerator({ apiKey: 'fixture-key' }, factory)
+    const error = await generator.generate(validCourseGenerationRequest).catch((e) => e)
+    expect(error.diagnostic.failureType).toBe('SCHEMA_VALIDATION')
+    expect(error.diagnostic.schemaIssues).toHaveLength(5)
+    expect(JSON.stringify(error.diagnostic)).not.toContain('private')
+  })
+
+  it('classifies a syntax error thrown before the SDK returns any metadata', async () => {
+    const { factory, invoke } = createModelFactory()
+    invoke.mockRejectedValueOnce(new SyntaxError('private content'))
+    const generator = new LangChainCourseGenerator({ apiKey: 'fixture-key' }, factory)
+    await expect(generator.generate(validCourseGenerationRequest)).rejects.toMatchObject({
+      code: 'MODEL_OUTPUT_INVALID',
+      usage: null,
+      diagnostic: { failureType: 'JSON_PARSE' },
+    })
+  })
+})
+
 describe('LangChainCourseGenerator prompt versions', () => {
   it('requires a model answer in the current prompt and JSON schema', async () => {
     const { factory, invoke } = createModelFactory()

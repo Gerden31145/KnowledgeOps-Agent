@@ -14,6 +14,8 @@ import {
 import {
   COURSE_GENERATION_PROMPT_VERSION,
   courseGenerationSchemaFor,
+  courseSchemaDiagnostic,
+  type CourseOutputDiagnostic,
   type CourseGenerationOptions,
   type CourseGenerationOutput,
   type CourseGenerationPort,
@@ -50,8 +52,44 @@ const COURSE_GENERATION_SYSTEM_PROMPTS = {
 
 type CourseGenerationPromptVersion = keyof typeof COURSE_GENERATION_SYSTEM_PROMPTS
 
+// LangChain can turn both JSON and schema failures into parsed=null. Inspect raw text
+// only for diagnostics. Never accept the re-parsed candidate or send its content to logs.
+function diagnoseOutput(
+  response: { parsed: unknown; raw?: unknown },
+  schema: z.ZodType,
+  error: z.core.$ZodError,
+): CourseOutputDiagnostic {
+  const raw = z
+    .object({
+      content: z.unknown().optional(),
+      response_metadata: z.object({ finish_reason: z.unknown().optional() }).nullish(),
+    })
+    .safeParse(response.raw)
+  const reason = raw.data?.response_metadata?.finish_reason
+  const finishReason =
+    z.enum(['length', 'stop', 'content_filter', 'tool_calls', 'function_call']).safeParse(reason)
+      .data ?? 'unknown'
+  if (finishReason === 'length') return { failureType: 'TRUNCATED', finishReason }
+  if (response.parsed != null && typeof response.parsed !== 'string')
+    return { ...courseSchemaDiagnostic(error), finishReason }
+
+  const text = raw.data?.content ?? response.parsed
+  if (typeof text !== 'string') return { failureType: 'PARSER_REJECTED', finishReason }
+  let candidate: unknown
+  try {
+    candidate = JSON.parse(text)
+  } catch {
+    return { failureType: 'JSON_PARSE', finishReason }
+  }
+  const result = schema.safeParse(candidate)
+  return result.success
+    ? { failureType: 'PARSER_REJECTED', finishReason }
+    : { ...courseSchemaDiagnostic(result.error), finishReason }
+}
+
 export class CourseGenerationModelError extends Error {
   readonly usage: ModelUsage | null
+  readonly diagnostic: CourseOutputDiagnostic | undefined
 
   constructor(
     readonly code:
@@ -60,10 +98,11 @@ export class CourseGenerationModelError extends Error {
       | 'MODEL_OUTPUT_INVALID'
       | 'MODEL_ABORTED',
     message: string,
-    options?: ErrorOptions & { usage?: ModelUsage | null },
+    options?: ErrorOptions & { usage?: ModelUsage | null; diagnostic?: CourseOutputDiagnostic },
   ) {
     super(message, options)
     this.name = 'CourseGenerationModelError'
+    this.diagnostic = options?.diagnostic
     this.usage = options?.usage ?? null
   }
 }
@@ -116,7 +155,11 @@ export class LangChainCourseGenerator implements CourseGenerationPort {
         throw new CourseGenerationModelError(
           'MODEL_OUTPUT_INVALID',
           'The model returned an invalid course learning package',
-          { cause: parsed.error, usage },
+          {
+            cause: parsed.error,
+            usage,
+            diagnostic: diagnoseOutput(response, schema, parsed.error),
+          },
         )
       return { candidate: parsed.data, usage }
     } catch (error: unknown) {
@@ -129,7 +172,13 @@ export class LangChainCourseGenerator implements CourseGenerationPort {
         throw new CourseGenerationModelError(
           'MODEL_OUTPUT_INVALID',
           'The model returned an invalid course learning package',
-          { cause: error },
+          {
+            cause: error,
+            diagnostic:
+              error instanceof SyntaxError
+                ? { failureType: 'JSON_PARSE' }
+                : courseSchemaDiagnostic(error),
+          },
         )
       throw new CourseGenerationModelError('MODEL_UPSTREAM_ERROR', 'Course generation failed', {
         cause: error,

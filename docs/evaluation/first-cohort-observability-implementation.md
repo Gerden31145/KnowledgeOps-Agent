@@ -156,7 +156,17 @@ Day 0 默认取第一份计划确认日；Day 2—6 出现至少一个学习事�
 
 ### 主链路
 
-`release.json commit → 发布环境 → Web/API/Worker release + Sentry 初始化 → 异常白名单化 → Sentry`；API 同时把 requestId 写入响应、JSON 日志和异常 context。Worker 的已分类业务失败继续查询 Run，只有未预期异常进入 Sentry。
+`release.json commit → 发布环境 → Web/API/Worker release + Sentry 初始化 → 异常白名单化 → Sentry`。API 同时把 requestId 写入响应、JSON 日志和异常 context。Worker 的已分类业务失败通过 Run 查询。2026-12-18 的课程生成修复为这条链路增加了独立的已处理失败事件。
+
+#### 课程生成失败排查
+
+从任务详情的 `course.generationRunId` 或 `course_generation_runs.id` 取本次运行 ID。重试会创建新记录，排查旧失败要取原 ID。
+
+1. 在 Node 项目查 `CourseGenerationFailure`，核对 `service=worker`、release 和 `generationRunId`。Worker 仅在失败或超时事务提交后尝试发送一次，竞争失效或事务回滚时跳过。进程退出、未配 DSN 或传输失败都可能导致事件缺失。
+2. 用同一个 ID 查 Worker 的 `course_generation_failed` 日志。Sentry 提供错误码、模型名、可用的输出 Token 数和首条校验路径与代码。日志最多保留五条校验问题。两者均排除正文、未知字段名和原始异常。
+3. 对 `MODEL_OUTPUT_INVALID` 检查 `failureType`。上游明确返回 `length` 时标记 `TRUNCATED`。原文无法按 JSON 解析时标记 `JSON_PARSE`。字段校验失败时查看 `SCHEMA_VALIDATION` 的 `validationPath` 和 `validationCode`。知识点引用越界记为 `KNOWLEDGE_REFERENCE`。解析器拒绝且无法从原文确定具体原因时记为 `PARSER_REJECTED`。
+
+失败时仅在内存中复查模型响应。复查结果不会写入课程或触发额外模型调用。数据库保留原业务错误码与用量，历史失败无法补回诊断。可用 `pnpm exec vitest run apps/worker/test/course-generation-failure.spec.ts` 验证本地 Sentry 传输、脱敏与并发失败路径。
 
 ### 可演示验收
 

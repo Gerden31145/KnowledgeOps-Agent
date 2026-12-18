@@ -86,9 +86,13 @@ export class CourseGenerationJobProcessor {
       const failure = timedOut
         ? { code: 'RUN_DEADLINE_EXCEEDED', message: 'Course generation exceeded its deadline' }
         : error instanceof CourseGenerationModelError
-          ? { code: error.code, message: error.message }
+          ? { code: error.code, message: error.message, diagnostic: error.diagnostic }
           : error instanceof InvalidCourseGenerationOutputError
-            ? { code: 'MODEL_OUTPUT_INVALID', message: 'Invalid course learning package' }
+            ? {
+                code: 'MODEL_OUTPUT_INVALID',
+                message: 'Invalid course learning package',
+                diagnostic: error.diagnostic,
+              }
             : error instanceof InvalidCourseGenerationRequestError
               ? {
                   code: 'COURSE_GENERATION_REQUEST_INVALID',

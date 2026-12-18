@@ -10,6 +10,16 @@ const allowedTagNames = new Set([
   'taskId',
 ])
 
+export const courseFailureTags = [
+  'errorCode',
+  'failureType',
+  'finishReason',
+  'validationPath',
+  'validationCode',
+  'model',
+  'outputTokens',
+] as const
+
 export const sentryPrivacyOptions = {
   dataCollection: {
     userInfo: false,
@@ -57,9 +67,16 @@ export function sanitizeSentryEvent(event: ErrorEvent): ErrorEvent {
 
   if (userId !== undefined) sanitized.user = { id: String(userId) }
   if (event.tags) {
+    const courseFailure =
+      event.tags.service === 'worker' &&
+      event.exception?.values?.some((value) => value.type === 'CourseGenerationFailure')
     sanitized.tags = Object.fromEntries(
       Object.entries(event.tags)
-        .filter(([name]) => allowedTagNames.has(name))
+        .filter(
+          ([name]) =>
+            allowedTagNames.has(name) ||
+            (courseFailure && courseFailureTags.some((tag) => tag === name)),
+        )
         .map(([name, value]) => [name, String(value)]),
     )
   }

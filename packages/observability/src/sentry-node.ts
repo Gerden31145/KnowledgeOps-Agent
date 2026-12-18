@@ -2,7 +2,11 @@ import * as Sentry from '@sentry/node'
 import type { NodeOptions } from '@sentry/node'
 import type { ServiceName } from '@knowledgeops/contracts'
 
-import { sanitizeSentryEvent, sentryPrivacyOptions } from './sentry-privacy.js'
+import {
+  sanitizeSentryEvent,
+  sentryPrivacyOptions,
+  type courseFailureTags,
+} from './sentry-privacy.js'
 
 interface NodeSentryConfiguration {
   dsn?: string | undefined
@@ -33,11 +37,18 @@ export type NodeSentryTransport = NodeOptions['transport']
 
 export function captureNodeException(
   exception: unknown,
-  context: { requestId?: string | undefined; service: 'api' | 'worker' },
+  context: {
+    requestId?: string | undefined
+    service: 'api' | 'worker'
+    generationRunId?: string
+    courseFailure?: Partial<Record<(typeof courseFailureTags)[number], string>>
+  },
 ) {
   Sentry.withScope((scope) => {
     scope.setTag('service', context.service)
     if (context.requestId) scope.setTag('requestId', context.requestId)
+    if (context.generationRunId) scope.setTag('generationRunId', context.generationRunId)
+    if (context.courseFailure) scope.setTags(context.courseFailure)
     Sentry.captureException(exception)
   })
 }
