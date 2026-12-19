@@ -114,6 +114,7 @@ const questionInput = ref<HTMLTextAreaElement | null>(null)
 const draft = ref('')
 const depth = ref<CourseQuestionDepth>('CONTEXTUAL')
 const depthOpen = ref(false)
+const depthGroup = ref<HTMLElement | null>(null)
 const depthButton = ref<HTMLButtonElement | null>(null)
 const depthSlider = ref<HTMLInputElement | null>(null)
 const lastAttempt = ref<AskCourseQuestionInput | null>(null)
@@ -139,9 +140,35 @@ async function toggleDepth() {
   else depthButton.value?.focus()
 }
 
-function onDepthFocusOut(event: FocusEvent) {
-  const group = event.currentTarget as HTMLElement
-  if (!group.contains(event.relatedTarget as Node | null)) depthOpen.value = false
+// 手机触摸框内文字或滑轨时，焦点可能暂时落空。只在明确点到或聚焦到框外时关闭。
+watch(depthOpen, (open, _, onCleanup) => {
+  if (!open) return
+  function closeOutside(event: Event) {
+    if (depthGroup.value && !event.composedPath().includes(depthGroup.value))
+      depthOpen.value = false
+  }
+  document.addEventListener('pointerdown', closeOutside, true)
+  document.addEventListener('focusin', closeOutside, true)
+  onCleanup(() => {
+    document.removeEventListener('pointerdown', closeOutside, true)
+    document.removeEventListener('focusin', closeOutside, true)
+  })
+})
+watch(
+  () => props.visible,
+  (visible) => {
+    if (!visible) depthOpen.value = false
+  },
+)
+
+// 触摸从滑轨任意位置起拖都连续选档，鼠标和键盘仍走原生 range。
+function selectDepthByTouch(event: TouchEvent) {
+  const touch = event.touches[0]
+  if (!touch || event.touches.length !== 1 || !depthSlider.value) return
+  const { left, width } = depthSlider.value.getBoundingClientRect()
+  if (!width) return
+  const fraction = Math.max(0, Math.min(1, (touch.clientX - left) / width))
+  depthIndex.value = Math.round(fraction * (depths.length - 1))
 }
 
 const storageKey = computed(() => {
@@ -632,7 +659,7 @@ onBeforeUnmount(() => {
               {{ item.title }}
             </option>
           </select>
-          <div class="relative flex shrink-0 justify-end" @focusout="onDepthFocusOut">
+          <div ref="depthGroup" class="relative flex shrink-0 justify-end">
             <button
               ref="depthButton"
               type="button"
@@ -660,6 +687,7 @@ onBeforeUnmount(() => {
               v-if="depthOpen"
               class="absolute right-0 bottom-full z-10 mb-2 w-[min(15rem,100cqw-6rem)] rounded-2xl border border-hairline-strong bg-surface-elevated px-4 pt-3 pb-1"
               role="group"
+              tabindex="-1"
               aria-label="调整回答深度"
             >
               <div class="flex items-center justify-between gap-2">
@@ -695,7 +723,9 @@ onBeforeUnmount(() => {
                   aria-label="回答深度"
                   :aria-valuetext="currentDepth?.label"
                   aria-describedby="course-depth-description"
-                  class="absolute inset-0 h-full w-full cursor-pointer appearance-none rounded-full bg-transparent focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-link [&::-moz-range-thumb]:size-6 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-ink [&::-webkit-slider-thumb]:size-6 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-ink"
+                  class="absolute inset-0 h-full w-full cursor-pointer touch-none appearance-none rounded-full bg-transparent focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-link [&::-moz-range-thumb]:size-6 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-ink [&::-webkit-slider-thumb]:size-6 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-ink"
+                  @touchstart.prevent="selectDepthByTouch"
+                  @touchmove.prevent="selectDepthByTouch"
                   @keydown.enter.prevent="toggleDepth"
                 />
               </div>

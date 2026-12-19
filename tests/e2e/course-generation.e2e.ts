@@ -449,6 +449,42 @@ test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需�
   // 入场期间抽屉仍在移动，等标题栏可稳定命中后再读取拖动起点。
   const drawerHeader = drawer.locator('header').first()
   await drawerHeader.hover()
+  await depthButton.click()
+  await expect(depth).toHaveValue('1')
+  const slider = await depth.boundingBox()
+  if (!slider) throw new Error('回答深度滑块未显示')
+  const y = slider.y + slider.height / 2
+  const sliderTouch = await page.context().newCDPSession(page)
+  await sliderTouch.send('Emulation.setTouchEmulationEnabled', { enabled: true })
+  try {
+    const gesture = async (...positions: number[]) => {
+      for (const [index, position] of positions.entries()) {
+        await sliderTouch.send('Input.dispatchTouchEvent', {
+          type: index === 0 ? 'touchStart' : 'touchMove',
+          touchPoints: [{ x: slider.x + slider.width * position, y }],
+        })
+      }
+      await sliderTouch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    }
+    await gesture(0.5, 0.65, 0.8, 0.95)
+    await expect(depth).toHaveAttribute('aria-valuetext', '深入原理')
+    await gesture(0.05)
+    await expect(depth).toHaveAttribute('aria-valuetext', '快速解惑')
+    // 模拟触摸时焦点短暂落空，滑轨仍应允许从非滑块位置起拖。
+    await depth.blur()
+    await expect(depth).toBeVisible()
+    await gesture(0.4, 0.65, 0.95)
+    await expect(depth).toHaveAttribute('aria-valuetext', '深入原理')
+    await gesture(0.95, 0.8, 0.5)
+    await expect(depth).toHaveAttribute('aria-valuetext', '情境理解')
+  } finally {
+    await sliderTouch.detach()
+  }
+  await depth.focus()
+  await drawer.getByText('结合本节开发情景与短示例', { exact: true }).click()
+  await expect(depth).toBeVisible()
+  await drawerHeader.click()
+  await expect(depth).toBeHidden()
   const bounds = await drawerHeader.boundingBox()
   expect(bounds).not.toBeNull()
   await page.mouse.move(bounds!.x + bounds!.width / 2, bounds!.y + 10)
