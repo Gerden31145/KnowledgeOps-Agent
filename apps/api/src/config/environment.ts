@@ -79,6 +79,10 @@ const apiEnvironmentSchema = z
       (value) => (value === '' ? undefined : value),
       z.string().url().optional(),
     ),
+    CONTINUOUS_COURSES: z
+      .enum(['false', 'true'])
+      .default('false')
+      .transform((value) => value === 'true'),
     COURSE_GENERATION_TIMEOUT_MS: z.coerce
       .number()
       .int()

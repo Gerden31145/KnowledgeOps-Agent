@@ -92,7 +92,7 @@ onBeforeUnmount(() => {
 <template>
   <figure class="min-w-0 max-w-full overflow-hidden border border-hairline bg-surface-soft">
     <div
-      class="flex min-h-11 select-none items-center justify-between gap-3 border-b border-hairline px-3 py-1"
+      class="flex min-h-11 select-none items-center justify-between gap-3 border-b border-hairline px-3 py-1 max-lg:[#course-panel-content_section_&]:pr-14"
     >
       <span class="font-mono text-caption tracking-label text-muted">{{ languageLabel }}</span>
       <button

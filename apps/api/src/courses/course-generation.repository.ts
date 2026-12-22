@@ -141,7 +141,7 @@ export async function requestCourseGenerationForTask(
       misconceptionTags: mastery.misconceptionTags,
     })),
   )
-  // Both first courses and manual requests stay on v4 until readers understand v5.
+  // Only new runs read the feature flag. Workers use the versions persisted below.
   const generationInput = continuous
     ? {
         ...CONTINUOUS_COURSE_VERSIONS,

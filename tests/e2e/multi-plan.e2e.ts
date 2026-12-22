@@ -60,7 +60,7 @@ test('取消计划后保留只读课程与历史记录，并在集合中归入�
     page.getByText('这份学习计划已取消。课程与学习记录保留为只读，不能继续学习、提问或提交练习。'),
   ).toBeVisible()
   await expect(page.getByRole('button', { name: '开始学习', exact: true })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: '就本节提问', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('combobox', { name: '提问章节' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '发送问题', exact: true })).toHaveCount(0)
   await page.getByRole('tab', { name: '练习与验收', exact: true }).click()
   await expect(page.getByRole('button', { name: '提交练习', exact: true })).toHaveCount(0)

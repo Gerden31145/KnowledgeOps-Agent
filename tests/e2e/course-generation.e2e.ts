@@ -1,8 +1,10 @@
+import type { Page } from '@playwright/test'
+import { PlanLifecycleRepository } from '../../apps/api/src/plans/plan-lifecycle.repository.js'
 import { validPlanGenerationOutput } from '../../packages/agent-core/test/fixtures/plan-generation.js'
 import { validCourseLearningPackage } from '../../packages/agent-core/test/fixtures/course-generation.js'
 import { test, expect } from './course-generation.fixture.js'
 
-test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需要仓库', async ({ page, courseFlow: f }) => {
+async function generateDraft(page: Page) {
   await page.goto('/app/plan')
   await expect(page.getByRole('link', { name: '仓库接入' })).toHaveCount(0)
   await expect(page.getByRole('radio', { name: /R16 合成模型/ })).toBeVisible()
@@ -18,6 +20,65 @@ test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需�
   await page.getByRole('button', { name: '生成计划', exact: true }).click()
   await expect(page.getByRole('button', { name: '确认并开始', exact: true })).toBeVisible()
   await expect(page.getByText('notes/', { exact: false })).toHaveCount(0)
+}
+
+test('M11 灵活正文支持零提示、整节及代码选文答疑和归档只读', async ({ page, courseFlow: f }) => {
+  await generateDraft(page)
+  const plan = await f.database.plan.findFirstOrThrow({ where: { goal: { userId: f.userId } } })
+  // 只为此计划开启 v5，保留共用 API 的旧版本默认值。课程继续走 Outbox 和 Worker。
+  const lifecycle = new PlanLifecycleRepository(f.database, undefined, 300_000, 'test', [], true)
+  const { readyTaskIds } = await lifecycle.confirmPlan(plan.id, f.userId)
+  const taskId = readyTaskIds[0]!
+  await expect
+    .poll(async () => (await f.database.course.findUniqueOrThrow({ where: { taskId } })).status, {
+      timeout: 20_000,
+    })
+    .toBe('READY')
+  await page.goto(`/app/tasks/${taskId}`)
+  const section = page.locator('#course-section-microtask-order')
+  const code = section.locator('pre code')
+  await expect(code).toHaveText('Promise.resolve().then(() => console.log("microtask"))')
+  await expect(code).toHaveAttribute('data-highlighted', 'yes')
+  await expect(page.getByText(/易错点：|^开发情景$|^示例$/)).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '就本节提问' })).toHaveCount(0)
+  await page.getByRole('combobox', { name: '提问章节' }).selectOption('microtask-order')
+  await expect(page.getByText('提问章节：微任务的执行时机')).toBeVisible()
+  const input = page.getByLabel('你的问题', { exact: true })
+  await input.fill('这节课讲了什么？')
+  await input.press('Enter')
+  await expect(page.getByText(f.questionUpstream.state.answer)).toBeVisible({ timeout: 15_000 })
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.getByRole('button', { name: '展开章节目录' })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await code.evaluate((element) => {
+    const range = document.createRange()
+    range.selectNodeContents(element)
+    const selection = window.getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(range)
+    element.dispatchEvent(new Event('touchend', { bubbles: true }))
+  })
+  await expect(page.getByText('微任务的执行时机 · 选中原文')).toBeVisible()
+  f.questionUpstream.state.answer = '这段代码注册了一个微任务。'
+  await input.fill('这段代码为什么会排队？')
+  await page.getByRole('button', { name: '发送问题' }).click()
+  await expect(page.getByText(f.questionUpstream.state.answer)).toBeVisible({ timeout: 15_000 })
+  const questions = await f.database.courseQuestion.findMany({ where: { userId: f.userId } })
+  expect(questions.map((question) => question.selectedText).sort()).toEqual(
+    ['微任务的执行时机', await code.textContent()].sort(),
+  )
+  await lifecycle.archivePlan(plan.id, f.userId)
+  await page.reload()
+  await expect(code).toBeVisible()
+  await page.getByRole('button', { name: '查看答疑记录' }).click()
+  await expect(page.getByRole('combobox', { name: '提问章节' })).toHaveCount(0)
+  await expect(page.getByText(f.questionUpstream.state.answer)).toBeVisible()
+  await expect(input).toHaveCount(0)
+})
+
+test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需要仓库', async ({ page, courseFlow: f }) => {
+  await generateDraft(page)
 
   const plan = await f.database.plan.findFirstOrThrow({
     where: { goal: { userId: f.userId } },
@@ -150,6 +211,14 @@ test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需�
   })
   const readingPosition = await page.evaluate(() => window.scrollY)
   expect(readingPosition).toBeGreaterThan(0)
+  await expect
+    .poll(() =>
+      expand.evaluate((button) => {
+        const tabs = document.querySelector('[role="tablist"]')!
+        return button.getBoundingClientRect().top >= tabs.getBoundingClientRect().bottom
+      }),
+    )
+    .toBe(true)
   await expand.click()
   await expect(questionTab).toHaveAttribute('aria-selected', 'true')
   await expect(page.locator('#course-panel-content')).toBeHidden()
@@ -180,7 +249,8 @@ test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需�
     '```js\nconst ready = Promise.resolve()\n```',
     '<img src=x onerror=alert(1)> [危险链接](javascript:alert(1))',
   ].join('\n\n')
-  await page.getByRole('button', { name: '就本节提问', exact: true }).first().click()
+  await sectionPicker.selectOption('')
+  await sectionPicker.selectOption('task-basics')
   await page.getByLabel('你的问题', { exact: true }).fill('为什么这里不会阻塞下一次渲染？')
   await page.getByRole('button', { name: '发送问题', exact: true }).click()
   await expect(page.getByText('微任务会在当前调用栈清空后', { exact: false })).toBeVisible({
@@ -229,7 +299,7 @@ test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需�
     }
     await route.continue()
   })
-  await page.getByRole('button', { name: '就本节提问', exact: true }).first().click()
+  await sectionPicker.selectOption('task-basics')
   await page.getByLabel('你的问题', { exact: true }).fill('刷新后还能确认这次提问吗？')
   await page.getByRole('button', { name: '发送问题', exact: true }).click()
   await expect(page.getByRole('button', { name: '重试回答', exact: true })).toBeVisible()

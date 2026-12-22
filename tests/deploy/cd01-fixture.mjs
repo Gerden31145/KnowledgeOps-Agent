@@ -69,7 +69,7 @@ try {
     })
     console.log(JSON.stringify({ event: 'cd01-seeded', runId, goalId, userId }))
   } else if (action === 'course') {
-    // Optional Worker-only smoke after check. No public API can request v5 yet.
+    // Reuse a run started by the API, or create one for Worker-only smoke.
     const planRunId = process.argv[3]
     assert.match(planRunId ?? '', /^[a-f\d-]{36}$/i)
     const plan = await database.plan.findFirstOrThrow({

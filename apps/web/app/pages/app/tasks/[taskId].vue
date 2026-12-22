@@ -1,5 +1,10 @@
 <script setup lang="ts">
-import type { AskCourseQuestionInput, CourseSection } from '@knowledgeops/contracts'
+import {
+  courseReadingBlocks,
+  isCourseSelection,
+  type AskCourseQuestionInput,
+  type CourseSection,
+} from '@knowledgeops/contracts'
 import { useMutation, useQueryClient } from '@tanstack/vue-query'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { definePageMeta, useHead, useRoute, useRouter } from '#imports'
@@ -116,18 +121,22 @@ async function courseTabKey(event: KeyboardEvent) {
 const courseHeader = ref<HTMLElement | null>(null)
 const courseTabList = ref<HTMLElement | null>(null)
 const courseHeaderHeight = ref(0)
+const readingColumns = ref<HTMLElement | null>(null)
+const desktopQuestionPanel = ref(false)
 watch(
-  [courseHeader, courseTabList],
-  ([element, tabs], _previous, onCleanup) => {
+  [courseHeader, courseTabList, readingColumns],
+  ([element, tabs, columns], _previous, onCleanup) => {
     if (!element || !import.meta.client) return
     const updateHeight = () => {
       // 小屏标题随页面滚动，外层使用 display: contents，只有页签占用吸顶高度。
       courseHeaderHeight.value = element.offsetHeight || tabs?.offsetHeight || 0
+      updateReadingViewport()
     }
     updateHeight()
     const observer = new ResizeObserver(updateHeight)
     observer.observe(element)
     if (tabs) observer.observe(tabs)
+    if (columns) observer.observe(columns)
     onCleanup(() => observer.disconnect())
   },
   { immediate: true, flush: 'post' },
@@ -144,8 +153,13 @@ function scrollToTop() {
   window.scrollTo({ top: 0, behavior: scrollBehavior() })
 }
 const showBackToTop = ref(false)
-function updateBackToTop() {
+function updateReadingViewport() {
   showBackToTop.value = window.scrollY > window.innerHeight / 2
+  const columns = readingColumns.value
+  if (!columns || !desktopQuestionPanel.value || courseTab.value !== 'content') return
+  // 页脚进入视口时缩短侧栏，避免其顶部被吸顶页签遮住。外层网格保留最小高度，避免短课随侧栏一起收缩。
+  const bottom = Math.min(window.innerHeight, columns.getBoundingClientRect().bottom)
+  columns.style.setProperty('--course-question-bottom', `${bottom}px`)
 }
 
 const queryClient = useQueryClient()
@@ -212,20 +226,21 @@ const questionSection = ref<CourseSection | null>(null)
 const questionSelection = ref('')
 const questionPanelOpen = ref(false)
 const selectionError = ref('')
-const desktopQuestionPanel = ref(false)
 let questionMedia: MediaQueryList | null = null
 function updateQuestionMedia() {
   desktopQuestionPanel.value = questionMedia?.matches ?? false
 }
 onMounted(() => {
-  updateBackToTop()
-  window.addEventListener('scroll', updateBackToTop, { passive: true })
   questionMedia = window.matchMedia('(min-width: 1024px)')
   updateQuestionMedia()
+  updateReadingViewport()
+  window.addEventListener('scroll', updateReadingViewport, { passive: true })
+  window.addEventListener('resize', updateReadingViewport)
   questionMedia.addEventListener('change', updateQuestionMedia)
 })
 onBeforeUnmount(() => {
-  window.removeEventListener('scroll', updateBackToTop)
+  window.removeEventListener('scroll', updateReadingViewport)
+  window.removeEventListener('resize', updateReadingViewport)
   questionMedia?.removeEventListener('change', updateQuestionMedia)
 })
 const questionPanelVisible = computed(
@@ -275,6 +290,10 @@ function captureCourseSelection(
   if (selectedText.length < 2) return
   if (selectedText.length > 2_000) {
     selectionError.value = '一次最多选择 2000 个字符，请缩小选文范围。'
+    return
+  }
+  if (!isCourseSelection(section, selectedText)) {
+    selectionError.value = '请在同一节正文内选择原文，避开复制按钮等操作区。'
     return
   }
   questionSection.value = section
@@ -487,49 +506,58 @@ function captureCourseSelection(
                 {{
                   readOnly
                     ? '课程正文和已有答疑记录可继续查看。'
-                    : '选中一段原文即可提问；也可以就整节内容交流。'
+                    : '选中原文提问，或在答疑面板选择章节。'
                 }}
               </p>
               <p v-if="selectionError" class="mb-5 text-base text-warning" role="alert">
                 {{ selectionError }}
               </p>
               <div
-                class="relative mt-6 lg:mt-0 lg:grid lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start lg:gap-8"
+                ref="readingColumns"
+                class="relative mt-6 lg:mt-0 lg:grid lg:min-h-[calc(100dvh-var(--course-question-offset))] lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start lg:gap-8"
+                :style="{ '--course-question-offset': `${courseHeaderHeight + 16}px` }"
               >
                 <CourseToc
                   :key="`toc-${task.data.value.id}`"
                   :sections="task.data.value.course.sections"
                   :desktop-offset="courseHeaderHeight + 16"
                 />
-                <div class="mt-6 space-y-8 lg:mt-0">
+                <div class="mt-6 min-w-0 space-y-10 wrap-anywhere md:space-y-12 lg:mt-0">
                   <section
                     v-for="section in task.data.value.course.sections"
                     :id="`course-section-${section.id}`"
                     :key="section.id"
-                    class="border-b border-hairline pb-8"
                     :style="{ scrollMarginTop: `${courseHeaderHeight + 16}px` }"
                     @mouseup="!readOnly && captureCourseSelection(section, $event)"
                     @keyup="!readOnly && captureCourseSelection(section, $event)"
                     @touchend="!readOnly && captureCourseSelection(section, $event)"
                   >
                     <h2 class="text-lg font-medium md:text-section-title">{{ section.title }}</h2>
-                    <CourseRichText class="mt-4" :text="section.explanation" />
-                    <h3 class="mt-5 text-base font-medium text-ink">开发情景</h3>
-                    <CourseRichText class="mt-2" :text="section.scenario" />
-                    <h3 class="mt-5 text-base font-medium text-ink">示例</h3>
-                    <CourseRichText class="mt-2" :text="section.example" />
-                    <CourseRichText
-                      class="mt-4 border-l-2 border-warning pl-4 text-base"
-                      :text="`易错点：${section.misconception}`"
-                    />
-                    <button
-                      v-if="!readOnly"
-                      class="action-button mt-4"
-                      type="button"
-                      @click="askAboutSection(section)"
+                    <template
+                      v-for="(block, index) in courseReadingBlocks(section)"
+                      :key="`${index}:${block.type}`"
                     >
-                      就本节提问
-                    </button>
+                      <h3
+                        v-if="block.type === 'heading'"
+                        class="mt-5 text-base font-medium text-ink"
+                      >
+                        {{ block.text }}
+                      </h3>
+                      <CourseCodeBlock
+                        v-else-if="block.type === 'code'"
+                        class="mt-4"
+                        :language="block.language"
+                        :code="block.code"
+                      />
+                      <CourseRichText
+                        v-else
+                        class="mt-4 [h3+&]:mt-2"
+                        :class="{
+                          'border-l-2 border-warning pl-4 text-base': block.type === 'hint',
+                        }"
+                        :text="block.text"
+                      />
+                    </template>
                   </section>
                 </div>
                 <Teleport defer to="#course-panel-question" :disabled="!questionExpanded">
@@ -543,7 +571,6 @@ function captureCourseSelection(
                     :expanded="questionExpanded"
                     :visible="questionPanelVisible"
                     :read-only="readOnly"
-                    :desktop-offset="courseHeaderHeight + 16"
                     @open="questionPanelOpen = true"
                     @close="questionPanelOpen = false"
                     @toggle-expand="selectCourseTab(questionExpanded ? returnTab : 'question')"

@@ -188,6 +188,20 @@ export const flexibleCourseSectionSchema = z.strictObject({
     ),
 })
 
+// 两种格式只在读取已发布的课程时兼容。生成时仍按 Run 版本严格校验。
+export const readableCourseSectionSchema = z.union([
+  courseSectionSchema,
+  flexibleCourseSectionSchema,
+])
+export const courseContentSchema = z.strictObject({
+  sections: z
+    .array(readableCourseSectionSchema)
+    .refine(
+      (sections) => new Set(sections.map(({ id }) => id)).size === sections.length,
+      'Section IDs must be unique',
+    ),
+})
+
 export const MAX_SUMMARY_EXAMPLES = 3
 export const teachingSummarySchema = z.strictObject({
   concepts: z.array(z.string().trim().min(1).max(80)).min(1).max(4),
@@ -304,7 +318,7 @@ export const courseGenerationSummarySchema = z
 export type CourseStatus = z.infer<typeof courseStatusSchema>
 export type CourseKnowledgeRole = z.infer<typeof courseKnowledgeRoleSchema>
 export type CourseKnowledgePoint = z.infer<typeof courseKnowledgePointSchema>
-export type CourseSection = z.infer<typeof courseSectionSchema>
+export type CourseSection = z.infer<typeof readableCourseSectionSchema>
 export type ExerciseSetBody = z.infer<typeof exerciseSetBodySchema>
 export type PublicExerciseSet = z.infer<typeof publicExerciseSetSchema>
 export type CourseLearningPackage = z.infer<typeof courseLearningPackageSchema>

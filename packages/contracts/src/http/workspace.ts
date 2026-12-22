@@ -11,7 +11,7 @@ import {
 import { CURRENT_TASK_STATES, taskStateSchema } from '../domain/task-state.js'
 import {
   courseGenerationSummarySchema,
-  courseSectionSchema,
+  courseContentSchema,
   publicExerciseSetSchema,
 } from '../domain/course.js'
 import { entityIdSchema, isoDateSchema, isoDateTimeSchema } from '../shared/primitives.js'
@@ -111,7 +111,7 @@ export const taskDetailResponseSchema = planTaskSummarySchema
   .extend({
     course: courseGenerationSummarySchema
       .extend({
-        sections: z.array(courseSectionSchema).nullable(),
+        sections: courseContentSchema.shape.sections.nullable(),
         exercises: publicExerciseSetSchema.nullable(),
       })
       .nullable(),

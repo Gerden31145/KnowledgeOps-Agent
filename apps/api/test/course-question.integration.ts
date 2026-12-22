@@ -1,10 +1,13 @@
-import { buildCourseExerciseReport } from '@knowledgeops/agent-core'
+import { buildCourseExerciseReport, CONTINUOUS_COURSE_VERSIONS } from '@knowledgeops/agent-core'
 import type { AskCourseQuestionInput, SubmitCourseExerciseInput } from '@knowledgeops/contracts'
 import { createDatabaseClient } from '@knowledgeops/database'
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { validCourseLearningPackage } from '../../../packages/agent-core/test/fixtures/course-generation.js'
+import {
+  continuousCourse,
+  validCourseLearningPackage,
+} from '../../../packages/agent-core/test/fixtures/course-generation.js'
 import { CourseGenerationRepository } from '../src/courses/course-generation.repository.js'
 import {
   CourseQuestionConflictError,
@@ -23,7 +26,7 @@ const databaseUrl = process.env.DATABASE_URL
 if (!databaseUrl) throw new Error('DATABASE_URL is required for the M7 integration test')
 const database = createDatabaseClient(databaseUrl)
 
-async function createReadyCourse() {
+async function createReadyCourse(continuous = false) {
   const userId = randomUUID()
   const goalId = randomUUID()
   const planRunId = randomUUID()
@@ -92,8 +95,12 @@ async function createReadyCourse() {
       modelCatalogId: 'fixture',
       modelProvider: 'openai',
       modelName: 'fixture-model',
-      promptVersion: 'course-generation-v1',
-      outputSchemaVersion: 'course-generation-output-v1',
+      ...(continuous
+        ? CONTINUOUS_COURSE_VERSIONS
+        : {
+            promptVersion: 'course-generation-v1',
+            outputSchemaVersion: 'course-generation-output-v1',
+          }),
       deadlineAt: now,
       finishedAt: now,
     },
@@ -103,7 +110,10 @@ async function createReadyCourse() {
       course: { connect: { taskId } },
       generationRun: { connect: { id: courseRunId } },
       version: 1,
-      content: { sections: validCourseLearningPackage.sections },
+      content: {
+        sections: continuous ? continuousCourse.sections : validCourseLearningPackage.sections,
+      },
+      ...(continuous ? { teachingSummary: continuousCourse.teachingSummary } : {}),
       exerciseSet: { create: { body: validCourseLearningPackage.exercises } },
     },
   })
@@ -114,7 +124,7 @@ function input(requestId = randomUUID()): AskCourseQuestionInput {
   return {
     requestId,
     sectionId: validCourseLearningPackage.sections[0]!.id,
-    selectedText: validCourseLearningPackage.sections[0]!.explanation.slice(0, 80),
+    selectedText: validCourseLearningPackage.sections[0]!.explanation.replaceAll('`', ''),
     question: '为什么不会阻塞下一次渲染？',
     depth: 'CONTEXTUAL',
   }
@@ -228,6 +238,38 @@ describe('M7 selected-text course question acceptance', () => {
         }),
       ).resolves.toMatchObject({ status: 'QUEUED' })
       expect(await database.courseQuestion.count({ where: { userId } })).toBe(2)
+    } finally {
+      await cleanup(userId)
+    }
+  })
+
+  it('accepts only visible v5 text in the requested section and keeps teaching data private', async () => {
+    const { userId, taskId } = await createReadyCourse(true)
+    try {
+      const service = new CourseQuestionService(database)
+      const detail = await new PlanRepository(database).findTaskDetailForUser(taskId, userId)
+      expect(detail?.course?.sections).toEqual(continuousCourse.sections)
+      expect(JSON.stringify(detail)).not.toMatch(
+        /teachingSummary|referenceAnswer|correctOptionId|rubric/,
+      )
+      const section = continuousCourse.sections[1]!
+      const ask = (selectedText: string) =>
+        service.ask(userId, taskId, { ...input(), sectionId: section.id, selectedText })
+      for (const text of [
+        '易错点',
+        '开发情景',
+        '复制代码',
+        'javascript',
+        continuousCourse.sections[0]!.title,
+        continuousCourse.teachingSummary.progress,
+        continuousCourse.exercises.followUp.referenceAnswer,
+      ]) {
+        await expect(ask(text)).rejects.toBeInstanceOf(CourseQuestionConflictError)
+      }
+      expect(await database.courseQuestion.count({ where: { userId } })).toBe(0)
+      await expect(ask(section.title)).resolves.toMatchObject({ status: 'QUEUED' })
+      await expect(ask('Promise.resolve().then')).resolves.toMatchObject({ status: 'QUEUED' })
+      expect((await service.history(userId, taskId)).questions).toHaveLength(2)
     } finally {
       await cleanup(userId)
     }

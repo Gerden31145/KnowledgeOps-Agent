@@ -5,7 +5,10 @@ import {
 } from '@knowledgeops/agent-core'
 import type { DatabaseClient } from '@knowledgeops/database'
 import { validPlanGenerationOutput } from '../../../../packages/agent-core/test/fixtures/plan-generation.js'
-import { validCourseLearningPackage } from '../../../../packages/agent-core/test/fixtures/course-generation.js'
+import {
+  continuousCourse,
+  validCourseLearningPackage,
+} from '../../../../packages/agent-core/test/fixtures/course-generation.js'
 import { PlanGenerationJobProcessor } from '../../src/plan-generation/plan-generation-job-processor.js'
 import { PlanGenerationRunRepository } from '../../src/plan-generation/plan-generation-run.repository.js'
 import { FinalizePlanGenerationRun } from '../../src/plan-generation/finalize-plan-generation-run.js'
@@ -53,13 +56,13 @@ export function createCoursePipelineWorker(database: DatabaseClient, redisUrl: s
     processor: new CourseGenerationJobProcessor(
       new CourseGenerationRunRepository(database),
       {
-        generate: async () => {
+        generate: async (request) => {
           courseModelCalls += 1
           if (state.failNextCourse) {
             state.failNextCourse = false
             return null
           }
-          return validCourseLearningPackage
+          return request.context ? continuousCourse : validCourseLearningPackage
         },
       },
       new FinalizeCourseGenerationRun(database),

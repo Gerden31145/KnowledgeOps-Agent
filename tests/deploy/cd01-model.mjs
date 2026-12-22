@@ -105,8 +105,23 @@ export function createModelServer() {
         return
       }
       const data = JSON.parse(input.messages.at(-1).content)
-      if (data.course && data.context?.scenario !== plan.scenarios[0].description)
+      const question = data.promptVersion === 'course-question-v3'
+      if (question) {
+        const source = data.section?.blocks?.find((block) => block.type === 'code')
+        if (
+          !source?.code.includes(data.selectedText) ||
+          /referenceAnswer|correctOptionId|teachingSummary|rubric/.test(
+            input.messages.at(-1).content,
+          )
+        )
+          throw new Error('Expected only the selected lesson material')
+      } else if (data.course && data.context?.scenario !== plan.scenarios[0].description)
         throw new Error('Expected a frozen course context')
+      const candidate = question
+        ? { answer: 'Synthetic explanation of the selected code.' }
+        : data.course
+          ? course
+          : plan
       calls += 1
       response.end(
         JSON.stringify({
@@ -118,7 +133,7 @@ export function createModelServer() {
             {
               index: 0,
               finish_reason: 'stop',
-              message: { role: 'assistant', content: JSON.stringify(data.course ? course : plan) },
+              message: { role: 'assistant', content: JSON.stringify(candidate) },
             },
           ],
           usage: { prompt_tokens: 100, completion_tokens: 200, total_tokens: 300 },

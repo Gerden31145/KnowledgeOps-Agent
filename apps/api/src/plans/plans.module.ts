@@ -17,9 +17,10 @@ const lifecycleRepositoryProvider: Provider<PlanLifecycleRepository> = {
     new PlanLifecycleRepository(
       database.client,
       () => new Date(),
-      environment.PLAN_GENERATION_TIMEOUT_MS,
+      environment.COURSE_GENERATION_TIMEOUT_MS,
       environment.APP_VERSION,
       environment.PLAN_GENERATION_MODELS_JSON,
+      environment.CONTINUOUS_COURSES,
     ),
 }
 

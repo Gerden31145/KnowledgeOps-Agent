@@ -73,6 +73,8 @@ export {
   COURSE_STATUSES,
   continuousCoursePackageSchema,
   courseCodeBlockSchema,
+  courseContentSchema,
+  readableCourseSectionSchema,
   flexibleCourseSectionSchema,
   teachingSummarySchema,
   MAX_SUMMARY_EXAMPLES,
@@ -99,6 +101,12 @@ export {
   type CourseStatus,
   type ExerciseSetBody,
 } from './domain/course.js'
+export {
+  courseReadingBlocks,
+  isCourseSelection,
+  parseCourseInlineText,
+  parseCourseRichText,
+} from './domain/course-reading.js'
 export {
   COURSE_QUESTION_DEPTHS,
   COURSE_QUESTION_STATUSES,

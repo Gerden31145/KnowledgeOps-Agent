@@ -25,6 +25,13 @@ describe('API environment', () => {
     expect(environment.PLAN_GENERATION_OUTPUT_SCHEMA_VERSION).toBe('plan-generation-output-v3')
   })
 
+  it('only enables continuous course generation by explicit opt-in', () => {
+    expect(readApiEnvironment({}).CONTINUOUS_COURSES).toBe(false)
+    expect(readApiEnvironment({ CONTINUOUS_COURSES: 'false' }).CONTINUOUS_COURSES).toBe(false)
+    expect(readApiEnvironment({ CONTINUOUS_COURSES: 'true' }).CONTINUOUS_COURSES).toBe(true)
+    expect(() => readApiEnvironment({ CONTINUOUS_COURSES: '1' })).toThrow('CONTINUOUS_COURSES')
+  })
+
   it('uses independent deadlines for plan and course generation', () => {
     const environment = readApiEnvironment({})
     expect(environment.PLAN_GENERATION_TIMEOUT_MS).toBe(180_000)

@@ -22,7 +22,6 @@ const props = defineProps<{
   expanded: boolean
   visible: boolean
   readOnly?: boolean
-  desktopOffset: number
 }>()
 const emit = defineEmits<{
   close: []
@@ -503,12 +502,11 @@ onBeforeUnmount(() => {
       expanded
         ? 'flex h-dvh max-lg:h-[calc(100dvh-2.75rem)]'
         : [
-            'z-50 h-[85dvh] max-lg:[@media(max-height:30rem)]:h-dvh lg:sticky lg:top-[var(--course-question-offset)] lg:z-auto lg:h-[calc(100dvh-var(--course-question-offset))] lg:self-start',
+            'z-50 h-[85dvh] max-lg:[@media(max-height:30rem)]:h-dvh lg:sticky lg:top-[var(--course-question-offset)] lg:z-auto lg:h-[calc(var(--course-question-bottom,100dvh)-var(--course-question-offset))] lg:min-h-64 lg:self-start',
             open ? 'fixed inset-x-0 bottom-0 flex' : 'hidden lg:flex',
           ]
     "
     :style="{
-      '--course-question-offset': `${desktopOffset}px`,
       translate: dragOffset ? `0 ${dragOffset}px` : undefined,
       transitionDuration: dragOffset || closing ? '0s' : undefined,
     }"

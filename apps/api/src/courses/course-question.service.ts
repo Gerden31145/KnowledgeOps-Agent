@@ -1,18 +1,16 @@
 import {
   courseQuestionRequestedEventPayloadSchema,
-  courseSectionSchema,
+  courseContentSchema,
+  isCourseSelection,
   type AskCourseQuestionInput,
   type CourseQuestion,
   type CourseQuestionHistoryResponse,
 } from '@knowledgeops/contracts'
 import { Prisma, type DatabaseClient } from '@knowledgeops/database'
 import { createHash, randomUUID } from 'node:crypto'
-import { z } from 'zod'
 
 import type { ApiEnvironment } from '../config/environment.js'
 import { readPlanGenerationModelPricing } from '../plan-generation/plan-generation-model-catalog.js'
-
-const courseContentSchema = z.object({ sections: z.array(courseSectionSchema) }).strict()
 
 export class CourseQuestionNotFoundError extends Error {
   override readonly name = 'CourseQuestionNotFoundError'
@@ -67,12 +65,7 @@ export class CourseQuestionService {
         if (!content.success) throw new CourseQuestionConflictError('课程内容结构已变化')
         if (input.sectionId !== '' || input.selectedText !== '') {
           const section = content.data.sections.find((item) => item.id === input.sectionId)
-          const selection = normalizeSelection(input.selectedText)
-          if (
-            !section ||
-            !selection ||
-            !normalizeSelection(sectionText(section)).includes(selection)
-          ) {
+          if (!section || !isCourseSelection(section, input.selectedText)) {
             throw new CourseQuestionConflictError('选中文字不属于当前课程区块')
           }
         }
@@ -205,25 +198,4 @@ function questionFingerprint(taskId: string, input: AskCourseQuestionInput): str
   return createHash('sha256')
     .update(JSON.stringify({ taskId, ...input }))
     .digest('hex')
-}
-
-function sectionText(section: z.infer<typeof courseSectionSchema>): string {
-  return [
-    section.title,
-    section.explanation,
-    '开发情景',
-    section.scenario,
-    '示例',
-    section.example,
-    '易错点',
-    section.misconception,
-  ].join('\n')
-}
-
-function normalizeSelection(value: string): string {
-  return value
-    .replace(/^```[^`\s]*[\t ]*$/gmu, '')
-    .replace(/`([^`\n]+)`/g, '$1')
-    .replace(/\s+/gu, ' ')
-    .trim()
 }
