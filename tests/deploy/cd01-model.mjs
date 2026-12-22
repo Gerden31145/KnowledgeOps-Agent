@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url'
 
 // Transport fixture only: production Worker/LangChain still parse and validate this response.
 export const plan = {
+  scenarios: [{ id: 'deployment', description: 'Deploy a small web application with Docker.' }],
   stages: [
     {
       title: 'CD01 container exercise',
@@ -20,6 +21,13 @@ export const plan = {
           },
         ],
         dependsOnTaskIds: index === 0 ? [] : ['learn-image'],
+        teaching: {
+          scenarioId: 'deployment',
+          startingPoint: index === 0 ? 'A local web application' : 'A packaged application image',
+          problem: `How does Docker ${topic} affect the application?`,
+          expectedResult: `Explain a deployment decision involving Docker ${topic}.`,
+          handoff: index === 0 ? 'Connect the container and persist data.' : null,
+        },
       })),
     },
   ],

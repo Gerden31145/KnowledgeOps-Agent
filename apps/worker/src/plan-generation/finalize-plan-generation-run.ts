@@ -1,6 +1,6 @@
 import type { PlanGenerationOutput } from '@knowledgeops/agent-core'
 import type { PlanGenerationRunState } from '@knowledgeops/contracts'
-import { recordProductEvent, type DatabaseClient } from '@knowledgeops/database'
+import { recordProductEvent, type DatabaseClient, type Prisma } from '@knowledgeops/database'
 import { buildModelAccounting, type ModelAccounting } from '../model-accounting.js'
 import { ensureRequiredFollowUpCriterion } from '../verification/ensure-required-follow-up-criterion.js'
 
@@ -136,6 +136,7 @@ export class FinalizePlanGenerationRun implements PlanGenerationSuccessFinalizer
         })
 
         const taskMap = new Map<string, string>()
+        const outlines = await saveScenariosAndResolveOutlines(tx, plan.id, command.candidate)
         for (const [index, stage] of command.candidate.stages.entries()) {
           const stageResult = await tx.stage.create({
             data: {
@@ -146,6 +147,7 @@ export class FinalizePlanGenerationRun implements PlanGenerationSuccessFinalizer
           })
 
           for (const [index, task] of stage.tasks.entries()) {
+            const outline = outlines?.get(task.id)
             const taskResult = await tx.task.create({
               data: {
                 stageId: stageResult.id,
@@ -159,7 +161,14 @@ export class FinalizePlanGenerationRun implements PlanGenerationSuccessFinalizer
                 version: 0,
                 description: task.description,
                 ...(task.type === 'COURSE'
-                  ? { course: { create: { status: 'PENDING' as const } } }
+                  ? {
+                      course: {
+                        create: {
+                          status: 'PENDING' as const,
+                          ...outline,
+                        },
+                      },
+                    }
                   : {}),
               },
             })
@@ -267,4 +276,28 @@ export class FinalizePlanGenerationRun implements PlanGenerationSuccessFinalizer
       }
     }
   }
+}
+
+async function saveScenariosAndResolveOutlines(
+  tx: Prisma.TransactionClient,
+  planId: string,
+  candidate: PlanGenerationOutput,
+) {
+  if (!('scenarios' in candidate)) return null
+  // Only IDs created for this plan are eligible, even if another plan uses the same key.
+  const saved = await tx.scenario.createManyAndReturn({
+    data: candidate.scenarios.map(({ id, description }) => ({ planId, key: id, description })),
+    select: { key: true, id: true },
+  })
+  const scenarioIds = new Map(saved.map(({ key, id }) => [key, id]))
+  return new Map(
+    candidate.stages.flatMap((stage) =>
+      stage.tasks.map(({ id, teaching }) => {
+        const { scenarioId: key, ...teachingPlan } = teaching
+        const scenarioId = key === null ? null : scenarioIds.get(key)
+        if (scenarioId === undefined) throw new Error('Missing plan scenario')
+        return [id, { scenarioId, teachingPlan }] as const
+      }),
+    ),
+  )
 }

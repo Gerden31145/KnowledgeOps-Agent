@@ -242,6 +242,7 @@ model Plan {
   goal            LearningGoal       @relation(fields: [goalId], references: [id], onDelete: Cascade)
   generationRun   PlanGenerationRun? @relation(fields: [generationRunId], references: [id], onDelete: Restrict)
   stages          Stage[]
+  scenarios       Scenario[]
   knowledgePoints KnowledgePoint[]
   createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -453,10 +454,25 @@ model Evidence {
   @@map("evidence")
 }
 
+model Scenario {
+  id          String   @id @default(uuid()) @db.Uuid
+  planId      String   @map("plan_id") @db.Uuid
+  key         String   @db.VarChar(64)
+  description String   @db.VarChar(240)
+  plan        Plan     @relation(fields: [planId], references: [id], onDelete: Cascade)
+  courses     Course[]
+
+  @@unique([planId, key])
+  @@map("scenarios")
+}
+
 model Course {
   id             String                 @id @default(uuid()) @db.Uuid
   taskId         String                 @unique @map("task_id") @db.Uuid
   status         CourseStatus           @default(PENDING)
+  teachingPlan   Json?                  @map("teaching_plan")
+  scenarioId     String?                @map("scenario_id") @db.Uuid
+  scenario       Scenario?              @relation(fields: [scenarioId], references: [id], onDelete: NoAction)
   task           Task                   @relation(fields: [taskId], references: [id], onDelete: Cascade)
   versions       CourseVersion[]
   generationRuns CourseGenerationRun[]
@@ -465,6 +481,7 @@ model Course {
   updatedAt      DateTime               @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@index([status])
+  @@index([scenarioId])
   @@map("courses")
 }
 

@@ -1,11 +1,15 @@
-import type { CourseGenerationRequest } from '@knowledgeops/agent-core'
+import { SCENARIO_PLAN_VERSIONS, type CourseGenerationRequest } from '@knowledgeops/agent-core'
 import { createDatabaseClient } from '@knowledgeops/database'
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { PlanLifecycleRepository } from '../../api/src/plans/plan-lifecycle.repository.js'
+import { PlanRepository } from '../../api/src/plans/plan.repository.js'
 import { CourseGenerationRepository } from '../../api/src/courses/course-generation.repository.js'
-import { validPlanGenerationOutput } from '../../../packages/agent-core/test/fixtures/plan-generation.js'
+import {
+  scenarioPlan,
+  validPlanGenerationOutput,
+} from '../../../packages/agent-core/test/fixtures/plan-generation.js'
 import { validCourseLearningPackage } from '../../../packages/agent-core/test/fixtures/course-generation.js'
 import { PlanGenerationJobProcessor } from '../src/plan-generation/plan-generation-job-processor.js'
 import { PlanGenerationRunRepository } from '../src/plan-generation/plan-generation-run.repository.js'
@@ -29,7 +33,10 @@ const CURRENT_MODELS = [
   },
 ]
 
-async function createCoursePlan() {
+async function processPlan(
+  candidate: unknown,
+  versions: { promptVersion: string; outputSchemaVersion: string },
+) {
   const userId = randomUUID()
   const goalId = randomUUID()
   const planRunId = randomUUID()
@@ -55,8 +62,7 @@ async function createCoursePlan() {
                 inputMicrounitsPerMillionTokens: 1_000_000,
                 outputMicrounitsPerMillionTokens: 2_000_000,
               },
-              promptVersion: 'plan-generation-v3',
-              outputSchemaVersion: 'plan-generation-output-v3',
+              ...versions,
               queuedAt: now,
               deadlineAt: new Date(now.getTime() + 300_000),
             },
@@ -69,12 +75,20 @@ async function createCoursePlan() {
     new PlanGenerationRunRepository(database),
     {
       generate: async () => ({
-        candidate: validPlanGenerationOutput,
+        candidate,
         usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150 },
       }),
     },
     new FinalizePlanGenerationRun(database),
   ).process({ generationRunId: planRunId })
+  return { planRunId, userId }
+}
+
+async function createCoursePlan() {
+  const { planRunId, userId } = await processPlan(validPlanGenerationOutput, {
+    promptVersion: 'plan-generation-v3',
+    outputSchemaVersion: 'plan-generation-output-v3',
+  })
   expect(
     await database.planGenerationRun.findUniqueOrThrow({ where: { id: planRunId } }),
   ).toMatchObject({
@@ -105,12 +119,120 @@ describe('M7 course learning package persistence', () => {
   beforeAll(async () => database.$connect())
   afterAll(async () => database.$disconnect())
 
+  it.each(['shared', 'switch', 'standalone'] as const)(
+    'M11 preserves %s teaching plans and unlocks only dependency roots',
+    async (mode) => {
+      const candidate = scenarioPlan(mode)
+      const { planRunId, userId } = await processPlan(candidate, SCENARIO_PLAN_VERSIONS)
+      try {
+        const plan = await database.plan.findUniqueOrThrow({
+          where: { generationRunId: planRunId },
+          include: { scenarios: true },
+        })
+        expect(plan.scenarios).toHaveLength(candidate.scenarios.length)
+        for (const { id, description } of candidate.scenarios) {
+          expect(plan.scenarios).toContainEqual(expect.objectContaining({ key: id, description }))
+        }
+        const reader = new PlanRepository(database)
+        const draft = await reader.findDetailByIdForUser(plan.id, userId)
+        expect(draft?.status).toBe('DRAFT')
+        const roots = draft!.stages[0]!.tasks.map((task) => task.id)
+        expect(roots).toHaveLength(2)
+        const lifecycle = new PlanLifecycleRepository(database)
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const result = await lifecycle.confirmPlan(plan.id, userId)
+          expect(result.readyTaskIds.sort()).toEqual([...roots].sort())
+        }
+        const active = await reader.findDetailByIdForUser(plan.id, userId)
+        expect(active?.status).toBe('ACTIVE')
+        expect(active!.stages[1]!.tasks[0]!.state).toBe('BLOCKED')
+        expect(active!.stages[1]!.tasks[0]!.prerequisiteTaskIds.sort()).toEqual([...roots].sort())
+        const courses = await database.course.findMany({
+          where: { task: { stage: { planId: plan.id } } },
+          include: { task: true, generationRuns: true },
+        })
+        expect(courses).toHaveLength(3)
+        for (const course of courses) {
+          const { scenarioId, ...outline } = candidate.stages
+            .flatMap((stage) => stage.tasks)
+            .find((task) => task.title === course.task.title)!.teaching
+          expect(course.teachingPlan).toEqual(outline)
+          expect(course.scenarioId).toBe(
+            scenarioId === null ? null : plan.scenarios.find((s) => s.key === scenarioId)!.id,
+          )
+          expect(course.generationRuns).toHaveLength(roots.includes(course.taskId) ? 1 : 0)
+        }
+      } finally {
+        await database.user.delete({ where: { id: userId } })
+      }
+    },
+  )
+
+  it('M11 scopes identical scenario keys to the generated plan and cascades only its own rows', async () => {
+    const first = await processPlan(scenarioPlan(), SCENARIO_PLAN_VERSIONS)
+    const candidate = scenarioPlan()
+    candidate.scenarios[0]!.description = 'A different browser example'
+    const second = await processPlan(candidate, SCENARIO_PLAN_VERSIONS)
+    try {
+      const readScenario = (generationRunId: string) =>
+        database.scenario.findFirstOrThrow({
+          where: { plan: { generationRunId }, key: 'browser' },
+          include: {
+            courses: { select: { task: { select: { stage: { select: { planId: true } } } } } },
+          },
+        })
+      const a = await readScenario(first.planRunId)
+      const b = await readScenario(second.planRunId)
+      expect(a.id).not.toBe(b.id)
+      expect(a.description).not.toBe(b.description)
+      for (const scenario of [a, b]) {
+        expect(scenario.courses).toHaveLength(3)
+        expect(scenario.courses.every((c) => c.task.stage.planId === scenario.planId)).toBe(true)
+      }
+      await database.plan.delete({ where: { id: a.planId } })
+      expect(await database.scenario.findUnique({ where: { id: a.id } })).toBeNull()
+      expect(await readScenario(second.planRunId)).toEqual(b)
+    } finally {
+      await database.user.deleteMany({ where: { id: { in: [first.userId, second.userId] } } })
+    }
+  })
+
+  it.each(['unknown scenario', 'cycle'])(
+    'M11 rejects %s without publishing a draft',
+    async (failure) => {
+      const candidate = scenarioPlan()
+      const first = candidate.stages[0]!.tasks[0]!
+      if (failure === 'cycle') first.dependsOnTaskIds.push('vue-scheduling')
+      else first.teaching.scenarioId = 'missing'
+      const { planRunId, userId } = await processPlan(candidate, SCENARIO_PLAN_VERSIONS)
+      try {
+        expect(
+          await database.planGenerationRun.findUniqueOrThrow({
+            where: { id: planRunId },
+            include: { plan: true },
+          }),
+        ).toMatchObject({ status: 'FAILED', errorCode: 'MODEL_OUTPUT_INVALID', plan: null })
+      } finally {
+        await database.user.delete({ where: { id: userId } })
+      }
+    },
+  )
+
   it('atomically saves the course version and exercises, then replays without regeneration', async () => {
     const { plan, userId } = await createCoursePlan()
     try {
       const tasks = plan.stages.flatMap((stage) => stage.tasks)
       expect(tasks).toHaveLength(3)
       expect(tasks.every((task) => task.type === 'COURSE' && task.course)).toBe(true)
+      expect(
+        tasks.every(
+          (task) => task.course?.teachingPlan === null && task.course.scenarioId === null,
+        ),
+      ).toBe(true)
+      expect(await database.scenario.count({ where: { planId: plan.id } })).toBe(0)
+      expect(
+        (await new PlanRepository(database).findDetailByIdForUser(plan.id, userId))?.status,
+      ).toBe('DRAFT')
       expect(await database.knowledgePoint.count({ where: { planId: plan.id } })).toBe(3)
       expect(
         await database.productEvent.count({

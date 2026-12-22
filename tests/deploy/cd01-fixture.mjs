@@ -3,10 +3,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { setTimeout } from 'node:timers/promises'
-import {
-  PLAN_GENERATION_OUTPUT_SCHEMA_VERSION,
-  PLAN_GENERATION_PROMPT_VERSION,
-} from '@knowledgeops/agent-core'
+import { SCENARIO_PLAN_VERSIONS } from '@knowledgeops/agent-core'
 import { createDatabaseClient } from '@knowledgeops/database'
 
 const url = new URL(process.env.DATABASE_URL)
@@ -52,8 +49,7 @@ try {
           modelCatalogId: 'cd01-model',
           modelProvider: 'openai',
           modelName: 'cd01-fake',
-          promptVersion: PLAN_GENERATION_PROMPT_VERSION,
-          outputSchemaVersion: PLAN_GENERATION_OUTPUT_SCHEMA_VERSION,
+          ...SCENARIO_PLAN_VERSIONS,
           queuedAt: now,
           deadlineAt: new Date(now.getTime() + 10 * 60_000),
         },
@@ -76,7 +72,14 @@ try {
     do {
       run = await database.planGenerationRun.findFirst({
         where: { id: runId, goal: { user: { githubLogin: 'cd01-synthetic-user' } } },
-        include: { plan: { include: { stages: { include: { tasks: true } } } } },
+        include: {
+          plan: {
+            include: {
+              scenarios: true,
+              stages: { include: { tasks: { include: { course: true } } } },
+            },
+          },
+        },
       })
       assert.ok(run, 'The selected synthetic Run must exist')
       if (run.status !== 'QUEUED' && run.status !== 'RUNNING') break
@@ -84,7 +87,16 @@ try {
     } while (Date.now() < until)
     assert.equal(run.status, 'SUCCEEDED', `Run did not succeed: ${run.errorCode ?? run.status}`)
     assert.ok(run.plan)
-    assert.equal(run.plan.stages.flatMap((stage) => stage.tasks).length, 3)
+    const tasks = run.plan.stages.flatMap((stage) => stage.tasks)
+    assert.equal(tasks.length, 3)
+    assert.equal(run.plan.scenarios.length, 1)
+    const [scenario] = run.plan.scenarios
+    assert.equal(scenario.key, 'deployment')
+    for (const task of tasks) {
+      assert.equal(task.course.scenarioId, scenario.id)
+      assert.ok(task.course.teachingPlan.problem)
+      assert.ok(!('scenario' in task.course.teachingPlan))
+    }
     assert.equal(await database.plan.count({ where: { generationRunId: runId } }), 1)
     const outbox = await database.outboxEvent.findUnique({
       where: { deduplicationKey: `plan-generation-requested-${runId}` },

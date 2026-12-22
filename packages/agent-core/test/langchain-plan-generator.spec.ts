@@ -4,11 +4,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   LangChainPlanGenerator,
+  SCENARIO_PLAN_VERSIONS,
   PlanGenerationModelError,
   generatePlanCandidate,
   type LangChainChatModelFactory,
 } from '../src/index.js'
 import {
+  scenarioPlan,
   validPlanGenerationOutput,
   validPlanGenerationRequest,
 } from './fixtures/plan-generation.js'
@@ -24,6 +26,50 @@ function createModelFactory(result: unknown) {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('LangChainPlanGenerator', () => {
+  it.each(['jsonMode', 'jsonSchema'] as const)(
+    'plans scenarios in a single SDK call using %s',
+    async (structuredOutputMethod) => {
+      const candidate = scenarioPlan('switch')
+      const fetchResponse = vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            id: 'chatcmpl-scenario',
+            object: 'chat.completion',
+            model: 'test-model',
+            choices: [
+              {
+                index: 0,
+                finish_reason: 'stop',
+                message: { role: 'assistant', content: JSON.stringify(candidate) },
+              },
+            ],
+          }),
+          { headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      vi.stubGlobal('fetch', fetchResponse)
+      const generator = new LangChainPlanGenerator({
+        apiKey: 'fake',
+        baseUrl: 'https://provider.example/v1',
+        structuredOutputMethod,
+      })
+      await expect(
+        generatePlanCandidate(generator, {
+          ...validPlanGenerationRequest,
+          model: { ...validPlanGenerationRequest.model, ...SCENARIO_PLAN_VERSIONS },
+        }),
+      ).resolves.toEqual(candidate)
+      expect(fetchResponse).toHaveBeenCalledOnce()
+      const body = JSON.parse(fetchResponse.mock.calls[0]![1].body)
+      expect(body.messages[0].content).toContain('Only dependsOnTaskIds')
+      const schema =
+        structuredOutputMethod === 'jsonMode'
+          ? body.messages[0].content
+          : JSON.stringify(body.response_format.json_schema.schema)
+      expect(schema).toContain('"scenarioId"')
+      expect(schema).not.toContain('MARKDOWN_NOTE')
+    },
+  )
   it.each([undefined, 'low'] as const)(
     'sends JSON-mode schema and frozen reasoning effort %s through the real SDK',
     async (reasoningEffort) => {

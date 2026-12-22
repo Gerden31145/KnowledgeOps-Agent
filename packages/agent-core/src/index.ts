@@ -9,6 +9,8 @@ export {
   PLAN_GENERATION_LIMITS,
   PLAN_GENERATION_OUTPUT_SCHEMA_VERSION,
   PLAN_GENERATION_PROMPT_VERSION,
+  SCENARIO_PLAN_VERSIONS,
+  scenarioPlanOutputSchema,
   InvalidPlanGenerationOutputError,
   InvalidPlanGenerationRequestError,
   generatePlanCandidate,

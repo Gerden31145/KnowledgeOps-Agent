@@ -1,4 +1,4 @@
-import { planGenerationOutputSchema } from '../../packages/agent-core/src/index.js'
+import { scenarioPlanOutputSchema } from '../../packages/agent-core/src/index.js'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -54,7 +54,7 @@ function fixture() {
 
 describe('CD02 verified image delivery', () => {
   it('keeps the container model response on the current course contract', () => {
-    expect(planGenerationOutputSchema.parse(containerPlan)).toEqual(containerPlan)
+    expect(scenarioPlanOutputSchema.parse(containerPlan)).toEqual(containerPlan)
     expect(
       containerPlan.stages.flatMap((stage) => stage.tasks).every((task) => task.type === 'COURSE'),
     ).toBe(true)
