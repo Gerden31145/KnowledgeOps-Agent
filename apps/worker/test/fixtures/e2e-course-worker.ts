@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import {
+  type CourseGenerationRequest,
   LangChainCourseExerciseVerifier,
   LangChainCourseQuestionAnswering,
 } from '@knowledgeops/agent-core'
@@ -31,7 +32,7 @@ import { Queue } from 'bullmq'
 export function createCoursePipelineWorker(database: DatabaseClient, redisUrl: string) {
   const prefix = `m7-course-${randomUUID()}`
   const common = { redisUrl, concurrency: 1, jobOptions: { attempts: 2, backoffDelayMs: 100 } }
-  let courseModelCalls = 0
+  const courseRequests: CourseGenerationRequest[] = []
   const state = { failNextPlan: false, failNextCourse: false }
   const plan = new BullMqPlanGenerationQueue({
     ...common,
@@ -57,7 +58,7 @@ export function createCoursePipelineWorker(database: DatabaseClient, redisUrl: s
       new CourseGenerationRunRepository(database),
       {
         generate: async (request) => {
-          courseModelCalls += 1
+          courseRequests.push(request)
           if (state.failNextCourse) {
             state.failNextCourse = false
             return null
@@ -113,8 +114,9 @@ export function createCoursePipelineWorker(database: DatabaseClient, redisUrl: s
   return {
     state,
     get courseModelCalls() {
-      return courseModelCalls
+      return courseRequests.length
     },
+    courseRequests,
     async start() {
       for (const queue of queues) queue.start()
       await Promise.all(queues.map((queue) => queue.waitUntilReady()))

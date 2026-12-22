@@ -155,3 +155,58 @@ export const courseBaselineCases = [
   }
   request: CourseGenerationRequest
 }[]
+
+// B 固定为快照读取后的输入。仅复用两条有摘要的前课，分支筛选另由数据库集成测试覆盖。
+type BaselineCase = (typeof courseBaselineCases)[number]
+type Context = NonNullable<CourseGenerationRequest['context']>
+
+function previousLesson(
+  sample: Extract<BaselineCase, { id: 'search' | 'switch' }>,
+): Context['previous'] {
+  const { summary, example } = sample.history.previous[0]
+  const search = sample.id === 'search'
+  return [
+    {
+      courseVersionId: search
+        ? '14000000-0000-4000-8000-000000000001'
+        : '14000000-0000-4000-8000-000000000002',
+      title: search ? '输入防抖' : '搜索请求重试',
+      sameScenario: search,
+      summary: {
+        concepts: [search ? '防抖' : '有限重试'],
+        progress: summary,
+        openProblem: null,
+        exampleBlockIds: ['request'],
+      },
+      examples: [{ type: 'code', id: 'request', language: 'javascript', code: example }],
+    },
+  ]
+}
+
+export function continuousBaselineRequest(sample: BaselineCase): CourseGenerationRequest {
+  const { request, id } = sample
+  const route = {
+    search: { stage: '商品搜索', scenario: 'Vue 商品搜索框', nextTitles: ['搜索缓存'] },
+    switch: { stage: '网络请求', scenario: '订单提交', nextTitles: ['订单状态查询'] },
+    principle: { stage: '浏览器调度', scenario: null, nextTitles: ['浏览器渲染'] },
+    branch: { stage: '并发加载', scenario: '显示用户资料和动态', nextTitles: [] },
+  }[id]
+  return {
+    ...request,
+    model: {
+      ...request.model,
+      promptVersion: 'course-generation-v5',
+      outputSchemaVersion: 'course-generation-output-v3',
+    },
+    context: {
+      ...route,
+      teachingPlan: {
+        startingPoint: request.goal.currentLevel,
+        problem: request.course.title,
+        expectedResult: request.course.description,
+        handoff: route.nextTitles[0] ?? null,
+      },
+      previous: id === 'search' || id === 'switch' ? previousLesson(sample) : [],
+    },
+  }
+}

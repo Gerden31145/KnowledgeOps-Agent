@@ -1,7 +1,9 @@
 import type { Page } from '@playwright/test'
+import { CourseGenerationRepository } from '../../apps/api/src/courses/course-generation.repository.js'
 import { PlanLifecycleRepository } from '../../apps/api/src/plans/plan-lifecycle.repository.js'
 import { validPlanGenerationOutput } from '../../packages/agent-core/test/fixtures/plan-generation.js'
 import { validCourseLearningPackage } from '../../packages/agent-core/test/fixtures/course-generation.js'
+import { apiOrigin } from './environment.js'
 import { test, expect } from './course-generation.fixture.js'
 
 async function generateDraft(page: Page) {
@@ -22,7 +24,28 @@ async function generateDraft(page: Page) {
   await expect(page.getByText('notes/', { exact: false })).toHaveCount(0)
 }
 
-test('M11 灵活正文支持零提示、整节及代码选文答疑和归档只读', async ({ page, courseFlow: f }) => {
+async function answerChoices(page: Page, correctCount: number, mobile = false) {
+  for (const [index, question] of validCourseLearningPackage.exercises.multipleChoice.entries()) {
+    const correct = question.options.find((option) => option.id === question.correctOptionId)!
+    const incorrect = question.options.find((option) => option.id !== question.correctOptionId)!
+    await page
+      .getByRole('group', { name: `${index + 1}. ${question.prompt}`, exact: true })
+      .getByRole('radio', {
+        name: index < correctCount ? correct.text : incorrect.text,
+        exact: true,
+      })
+      .check()
+    if (mobile) {
+      const last = index === validCourseLearningPackage.exercises.multipleChoice.length - 1
+      await page.getByRole('button', { name: last ? '继续 →' : '下一题 →', exact: true }).click()
+    }
+  }
+}
+
+test('M11 首课支持零提示、整节和代码选文答疑，通过练习后承接到下一课，归档后只读', async ({
+  page,
+  courseFlow: f,
+}) => {
   await generateDraft(page)
   const plan = await f.database.plan.findFirstOrThrow({ where: { goal: { userId: f.userId } } })
   // 只为此计划开启 v5，保留共用 API 的旧版本默认值。课程继续走 Outbox 和 Worker。
@@ -38,6 +61,7 @@ test('M11 灵活正文支持零提示、整节及代码选文答疑和归档只�
   const section = page.locator('#course-section-microtask-order')
   const code = section.locator('pre code')
   await expect(code).toHaveText('Promise.resolve().then(() => console.log("microtask"))')
+  const selectedCode = await code.textContent()
   await expect(code).toHaveAttribute('data-highlighted', 'yes')
   await expect(page.getByText(/易错点：|^开发情景$|^示例$/)).toHaveCount(0)
   await expect(page.getByRole('button', { name: '就本节提问' })).toHaveCount(0)
@@ -68,8 +92,62 @@ test('M11 灵活正文支持零提示、整节及代码选文答疑和归档只�
   expect(questions.map((question) => question.selectedText).sort()).toEqual(
     ['微任务的执行时机', await code.textContent()].sort(),
   )
-  await lifecycle.archivePlan(plan.id, f.userId)
+  // 共用 API 保持默认关闭新写入，仍要能读取 v5，并且在提交前隐藏答案。
+  const response = await page.request.get(`${apiOrigin}/tasks/${taskId}`)
+  expect(response.ok()).toBe(true)
+  const detail = await response.json()
+  expect(detail.course.exercises.multipleChoice).toHaveLength(4)
+  expect(JSON.stringify(detail)).not.toMatch(
+    /"(correctOptionId|referenceAnswer|rubric|explanation)":/,
+  )
+  const next = await f.database.task.findFirstOrThrow({
+    where: {
+      stage: { planId: plan.id },
+      title: validPlanGenerationOutput.stages[0].tasks[1].title,
+    },
+  })
+  expect(next.state).toBe('BLOCKED')
+  await page.setViewportSize({ width: 1280, height: 900 })
   await page.reload()
+  await page.getByRole('button', { name: '开始学习', exact: true }).click()
+  await expect(page.getByLabel('任务状态：进行中', { exact: true })).toBeVisible()
+  await page.getByRole('tab', { name: '练习与验收', exact: true }).click()
+  await answerChoices(page, 4)
+  await page.getByRole('button', { name: '提交练习', exact: true }).click()
+  await expect(page.getByText('选择题 4/4 · 课程通过', { exact: true })).toBeVisible({
+    timeout: 15_000,
+  })
+  expect((await f.database.task.findUniqueOrThrow({ where: { id: next.id } })).state).toBe('READY')
+
+  const first = await f.database.courseVersion.findFirstOrThrow({ where: { course: { taskId } } })
+  const courses = new CourseGenerationRepository(f.database, 300_000, undefined, [], true)
+  const { generationRunId } = await courses.request(next.id, f.userId)
+  await expect
+    .poll(
+      async () =>
+        (
+          await f.database.courseGenerationRun.findUniqueOrThrow({
+            where: { id: generationRunId },
+          })
+        ).status,
+      { timeout: 20_000 },
+    )
+    .toBe('SUCCEEDED')
+  expect(f.worker.courseRequests).toHaveLength(2)
+  const second = f.worker.courseRequests[1]!
+  expect(second.generationRunId).toBe(generationRunId)
+  expect(second.context?.previous).toMatchObject([
+    {
+      courseVersionId: first.id,
+      summary: first.teachingSummary,
+      examples: [{ id: 'promise', code: selectedCode }],
+    },
+  ])
+  expect(JSON.stringify(second.context)).not.toContain('exercises')
+
+  await lifecycle.archivePlan(plan.id, f.userId)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(`/app/tasks/${taskId}`)
   await expect(code).toBeVisible()
   await page.getByRole('button', { name: '查看答疑记录' }).click()
   await expect(page.getByRole('combobox', { name: '提问章节' })).toHaveCount(0)
@@ -322,24 +400,6 @@ test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需�
     ),
   ).toBeNull()
 
-  async function answerChoices(correctCount: number, mobile = false) {
-    for (const [index, question] of validCourseLearningPackage.exercises.multipleChoice.entries()) {
-      const correct = question.options.find((option) => option.id === question.correctOptionId)!
-      const incorrect = question.options.find((option) => option.id !== question.correctOptionId)!
-      await page
-        .getByRole('group', { name: `${index + 1}. ${question.prompt}`, exact: true })
-        .getByRole('radio', {
-          name: index < correctCount ? correct.text : incorrect.text,
-          exact: true,
-        })
-        .check()
-      if (mobile) {
-        const last = index === validCourseLearningPackage.exercises.multipleChoice.length - 1
-        await page.getByRole('button', { name: last ? '继续 →' : '下一题 →', exact: true }).click()
-      }
-    }
-  }
-
   const contentTab = page.getByRole('tab', { name: '课程内容', exact: true })
   await contentTab.focus()
   await contentTab.press('ArrowRight')
@@ -357,7 +417,7 @@ test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需�
   await expect(reference).toHaveCount(0)
   await page.getByRole('button', { name: '提交练习', exact: true }).click()
   await expect(page.getByText('请完成全部 4 道选择题。')).toBeVisible()
-  await answerChoices(2)
+  await answerChoices(page, 2)
   await followUp.fill('Vue 更新在当前任务中排队，微任务清空后才进入后续 setTimeout 与渲染调度。')
   await exerciseTab.press('ArrowLeft')
   await expect(contentTab).toBeFocused()
@@ -430,7 +490,7 @@ test('课程路线 → 首课学习包 → 站内阅读与开始，全程不需�
   await page.getByRole('button', { name: '继续 →', exact: true }).click()
   await expect(page.getByText('第 1、2、3、4 题未答，点击上方题号补答。')).toBeVisible()
   await navigation.getByRole('button', { name: '第 1 题，未答' }).click()
-  await answerChoices(4, true)
+  await answerChoices(page, 4, true)
   await expect(page.getByRole('heading', { name: '答题确认' })).toBeVisible()
   await navigation.getByRole('button', { name: '第 4 题，已答' }).click()
   await expect(page.getByRole('radio', { checked: true })).toHaveCount(1)

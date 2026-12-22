@@ -266,6 +266,68 @@ describe('M7 course learning package persistence', () => {
     }
   })
 
+  it('M11 keeps queued v5 after disabling new writes and discards its late result after a v4 retry', async () => {
+    const { plan, userId } = await createCoursePlan()
+    try {
+      const { readyTaskIds } = await continuousPlans.confirmPlan(plan.id, userId)
+      const taskId = readyTaskIds[0]!
+      const legacy = new CourseGenerationRepository(database, 300_000)
+      const queued = await legacy.request(taskId, userId)
+      const repository = new CourseGenerationRunRepository(database)
+      const claimed = await repository.claimForExecution(queued.generationRunId, new Date())
+      if (claimed.status !== 'CLAIMED') throw new Error('Expected a queued course')
+      expect(claimed.run.request.model).toMatchObject(CONTINUOUS_COURSE_VERSIONS)
+      expect(claimed.run.request.context?.previous).toEqual([])
+
+      // Simulate the timeout writer winning while the original model request is in flight.
+      await repository.recordFailure(
+        queued.generationRunId,
+        claimed.run.expectedVersion,
+        {
+          status: 'TIMED_OUT',
+          code: 'RUN_DEADLINE_EXCEEDED',
+          message: 'Course generation exceeded its deadline',
+        },
+        claimed.run.deadlineAt,
+      )
+      const retry = await legacy.request(taskId, userId, queued.generationRunId)
+      const reused = await continuousRequests.request(taskId, userId)
+      expect(reused.generationRunId).toBe(retry.generationRunId)
+      const result = await courseProcessor(async (request) => {
+        expect(request.model.promptVersion).toBe('course-generation-v4')
+        expect(request.context).toBeUndefined()
+        return validCourseLearningPackage
+      }).process({ generationRunId: retry.generationRunId })
+      expect(result.status).toBe('SUCCEEDED')
+      // A completion timestamp recorded just before expiry must not override the terminal state.
+      await expect(
+        new FinalizeCourseGenerationRun(database).execute({
+          candidate: continuousCourse,
+          generationRunId: queued.generationRunId,
+          expectedRunVersion: claimed.run.expectedVersion,
+          finishedAt: new Date(claimed.run.deadlineAt.getTime() - 1),
+        }),
+      ).resolves.toEqual({ status: 'SKIPPED', runStatus: 'TIMED_OUT' })
+      expect(
+        await database.course.findUniqueOrThrow({
+          where: { taskId },
+          include: { versions: { include: { exerciseSet: true } } },
+        }),
+      ).toMatchObject({
+        status: 'READY',
+        versions: [
+          {
+            generationRunId: retry.generationRunId,
+            teachingSummary: null,
+            exerciseSet: expect.anything(),
+          },
+        ],
+      })
+    } finally {
+      await database.user.delete({ where: { id: userId } })
+    }
+  })
+
   it('M11 generates independently on an old plan when its published v4 prerequisite has no summary', async () => {
     const { plan, userId } = await createCoursePlan()
     try {
@@ -355,58 +417,65 @@ describe('M7 course learning package persistence', () => {
     }
   })
 
-  it.each(['archive', 'rollback', 'invalid snapshot'])(
-    'M11 prevents partial publication on %s',
-    async (failure) => {
-      const { plan, userId } = await createCoursePlan()
-      try {
-        await continuousPlans.confirmPlan(plan.id, userId)
-        const run = await database.courseGenerationRun.findFirstOrThrow({
-          where: { course: { task: { stage: { planId: plan.id } } } },
-          include: { course: true },
+  it.each([
+    ['archive', 'COURSE_GENERATION_REQUEST_INVALID'],
+    ['rollback', 'INTERNAL_ERROR'],
+    ['invalid snapshot', 'COURSE_GENERATION_REQUEST_INVALID'],
+    ['malformed exercises', 'MODEL_OUTPUT_INVALID'],
+  ] as const)('M11 prevents partial publication on %s', async (failure, errorCode) => {
+    const { plan, userId } = await createCoursePlan()
+    try {
+      await continuousPlans.confirmPlan(plan.id, userId)
+      const run = await database.courseGenerationRun.findFirstOrThrow({
+        where: { course: { task: { stage: { planId: plan.id } } } },
+        include: { course: true },
+      })
+      if (failure === 'invalid snapshot')
+        await database.courseGenerationRun.update({
+          where: { id: run.id },
+          data: { contextSnapshot: {} },
         })
-        if (failure === 'invalid snapshot')
-          await database.courseGenerationRun.update({
-            where: { id: run.id },
-            data: { contextSnapshot: {} },
-          })
-        const generate = vi.fn(async () => {
-          if (failure === 'archive') await continuousPlans.archivePlan(plan.id, userId)
-          return continuousCourse
-        })
-        // Force a database varchar(64) failure on Run.update after the nested version and exercise insert.
-        const processor = new CourseGenerationJobProcessor(
-          new CourseGenerationRunRepository(database),
-          { generate },
-          new FinalizeCourseGenerationRun(
-            database,
-            failure === 'rollback' ? 'x'.repeat(65) : 'test',
-          ),
-        )
-        expect((await processor.process({ generationRunId: run.id })).status).toBe('FAILED')
-        expect(generate).toHaveBeenCalledTimes(failure === 'invalid snapshot' ? 0 : 1)
-        expect(
-          await database.courseGenerationRun.findUniqueOrThrow({
-            where: { id: run.id },
-            include: { courseVersion: true, course: true },
-          }),
-        ).toMatchObject({
-          status: 'FAILED',
-          errorCode:
-            failure === 'rollback' ? 'INTERNAL_ERROR' : 'COURSE_GENERATION_REQUEST_INVALID',
-          courseVersion: null,
-          course: { status: 'FAILED' },
-        })
-        expect(
-          await database.productEvent.count({
-            where: { taskId: run.course.taskId, eventName: 'course_ready' },
-          }),
-        ).toBe(0)
-      } finally {
-        await database.user.delete({ where: { id: userId } })
-      }
-    },
-  )
+      const generate = vi.fn(async () => {
+        if (failure === 'archive') await continuousPlans.archivePlan(plan.id, userId)
+        if (failure === 'malformed exercises') {
+          // T05 observed three choices and a misplaced follow-up. Reproduce the shape only.
+          const { multipleChoice, followUp } = continuousCourse.exercises
+          return {
+            ...continuousCourse,
+            exercises: { multipleChoice: multipleChoice.slice(0, 3) },
+            followUp,
+          }
+        }
+        return continuousCourse
+      })
+      // Force a database varchar(64) failure on Run.update after the nested version and exercise insert.
+      const processor = new CourseGenerationJobProcessor(
+        new CourseGenerationRunRepository(database),
+        { generate },
+        new FinalizeCourseGenerationRun(database, failure === 'rollback' ? 'x'.repeat(65) : 'test'),
+      )
+      expect((await processor.process({ generationRunId: run.id })).status).toBe('FAILED')
+      expect(generate).toHaveBeenCalledTimes(failure === 'invalid snapshot' ? 0 : 1)
+      expect(
+        await database.courseGenerationRun.findUniqueOrThrow({
+          where: { id: run.id },
+          include: { courseVersion: true, course: true },
+        }),
+      ).toMatchObject({
+        status: 'FAILED',
+        errorCode,
+        courseVersion: null,
+        course: { status: 'FAILED' },
+      })
+      expect(
+        await database.productEvent.count({
+          where: { taskId: run.course.taskId, eventName: 'course_ready' },
+        }),
+      ).toBe(0)
+    } finally {
+      await database.user.delete({ where: { id: userId } })
+    }
+  })
 
   it.each(['shared', 'switch', 'standalone'] as const)(
     'M11 preserves %s teaching plans and unlocks only dependency roots',
