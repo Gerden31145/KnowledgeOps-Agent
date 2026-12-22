@@ -8,7 +8,8 @@ import {
   mapWithConcurrency,
   services,
 } from '../../scripts/ci-images.mjs'
-import { plan as containerPlan } from './cd01-model.mjs'
+import { continuousCoursePackageSchema } from '../../packages/contracts/src/index.js'
+import { plan as containerPlan, course as containerCourse } from './cd01-model.mjs'
 
 const context = {
   repository: 'Gerden31145/KnowledgeOps-Agent',
@@ -55,6 +56,7 @@ function fixture() {
 describe('CD02 verified image delivery', () => {
   it('keeps the container model response on the current course contract', () => {
     expect(scenarioPlanOutputSchema.parse(containerPlan)).toEqual(containerPlan)
+    expect(continuousCoursePackageSchema.parse(containerCourse)).toEqual(containerCourse)
     expect(
       containerPlan.stages.flatMap((stage) => stage.tasks).every((task) => task.type === 'COURSE'),
     ).toBe(true)

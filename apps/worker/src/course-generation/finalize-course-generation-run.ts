@@ -1,4 +1,7 @@
-import type { CourseGenerationOutput } from '@knowledgeops/agent-core'
+import {
+  InvalidCourseGenerationRequestError,
+  type CourseGenerationOutput,
+} from '@knowledgeops/agent-core'
 import type { PlanGenerationRunState } from '@knowledgeops/contracts'
 import { recordProductEvent, type DatabaseClient } from '@knowledgeops/database'
 
@@ -58,12 +61,22 @@ export class FinalizeCourseGenerationRun {
       )
         return { status: 'SKIPPED', runStatus: run?.status ?? 'FAILED' }
 
+      // Serialize publication with archiving, including an archive during the model call.
+      const [plan] = await tx.$queryRaw<{ status: string }[]>`
+        SELECT status FROM plans WHERE id = ${run.course.task.stage.plan.id}::uuid FOR SHARE
+      `
+      if (plan?.status !== 'ACTIVE') throw new InvalidCourseGenerationRequestError()
+      if (run.deadlineAt <= new Date()) throw new Error('Publication deadline exceeded')
+
       const courseVersion = await tx.courseVersion.create({
         data: {
           courseId: run.courseId,
           generationRunId: command.generationRunId,
           version: (run.course.versions[0]?.version ?? 0) + 1,
           content: json({ sections: command.candidate.sections }),
+          ...('teachingSummary' in command.candidate
+            ? { teachingSummary: command.candidate.teachingSummary }
+            : {}),
           exerciseSet: { create: { body: json(command.candidate.exercises) } },
         },
       })

@@ -27,6 +27,7 @@ export class PlanLifecycleRepository {
     private readonly courseGenerationTimeoutMs = 180_000,
     private readonly appVersion = 'development',
     private readonly models: ApiEnvironment['PLAN_GENERATION_MODELS_JSON'] = [],
+    private readonly continuousCourses = false,
   ) {}
 
   async archivePlan(planId: string, actorUserId: string): Promise<ArchivePlanResponse> {
@@ -117,6 +118,7 @@ export class PlanLifecycleRepository {
           this.courseGenerationTimeoutMs,
           undefined,
           this.models,
+          this.continuousCourses,
         )
       await recordProductEvent(transaction, {
         eventName: 'plan_confirmed',

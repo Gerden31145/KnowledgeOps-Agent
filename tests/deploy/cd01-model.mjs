@@ -33,6 +33,49 @@ export const plan = {
   ],
 }
 
+export const course = {
+  sections: ['Image layers', 'Build an image', 'Run a container'].map((title, i) => ({
+    id: `image-${i}`,
+    title,
+    blocks: [
+      { type: 'text', text: `Synthetic lesson about ${title}.` },
+      ...(i === 0
+        ? []
+        : [
+            {
+              type: 'code',
+              id: i === 1 ? 'build' : 'run',
+              language: 'shell',
+              code: i === 1 ? 'docker build -t demo .' : 'docker run demo',
+            },
+          ]),
+    ],
+  })),
+  teachingSummary: {
+    concepts: ['Docker image'],
+    progress: 'Packaged the application.',
+    openProblem: 'How do containers connect?',
+    exampleBlockIds: ['build', 'run'],
+  },
+  exercises: {
+    multipleChoice: [1, 2, 3, 4].map((i) => ({
+      id: `choice-${i}`,
+      knowledgePointId: 'docker-image',
+      prompt: `Synthetic question ${i}`,
+      options: ['a', 'b', 'c', 'd'].map((id) => ({ id, text: id })),
+      correctOptionId: 'a',
+      explanation: 'Synthetic explanation.',
+    })),
+    followUp: {
+      id: 'follow-up',
+      knowledgePointIds: ['docker-image'],
+      prompt: 'How do you package the app?',
+      rubric: ['Explain layers.'],
+      referenceAnswer: 'Synthetic reference answer.',
+    },
+  },
+}
+
 export function createModelServer() {
   let calls = 0
   return createServer(async (request, response) => {
@@ -61,6 +104,9 @@ export function createModelServer() {
           .end(JSON.stringify({ error: 'Only CD01 synthetic requests allowed' }))
         return
       }
+      const data = JSON.parse(input.messages.at(-1).content)
+      if (data.course && data.context?.scenario !== plan.scenarios[0].description)
+        throw new Error('Expected a frozen course context')
       calls += 1
       response.end(
         JSON.stringify({
@@ -72,7 +118,7 @@ export function createModelServer() {
             {
               index: 0,
               finish_reason: 'stop',
-              message: { role: 'assistant', content: JSON.stringify(plan) },
+              message: { role: 'assistant', content: JSON.stringify(data.course ? course : plan) },
             },
           ],
           usage: { prompt_tokens: 100, completion_tokens: 200, total_tokens: 300 },

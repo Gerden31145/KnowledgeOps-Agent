@@ -1,22 +1,91 @@
 import {
   COURSE_GENERATION_OUTPUT_SCHEMA_VERSION,
   COURSE_GENERATION_PROMPT_VERSION,
+  MAX_SUMMARY_EXAMPLES,
+  continuousCoursePackageSchema,
+  courseCodeBlockSchema,
   courseKnowledgePointSchema,
   courseLearningPackageSchema,
+  courseReferenceIdSchema,
   entityIdSchema,
   legacyCourseLearningPackageSchema,
   planGenerationModelSnapshotSchema,
+  teachingSummarySchema,
 } from '@knowledgeops/contracts'
 import { z } from 'zod'
 
 import { unwrapModelCallResponse, type ModelUsage } from '../models/model-usage.js'
+import { teachingPlanSchema } from '../plan-generation/plan-generation.js'
 
 export {
   COURSE_GENERATION_OUTPUT_SCHEMA_VERSION,
   COURSE_GENERATION_PROMPT_VERSION,
 } from '@knowledgeops/contracts'
 
-export const courseGenerationRequestSchema = z
+export const CONTINUOUS_COURSE_VERSIONS = {
+  promptVersion: 'course-generation-v5',
+  outputSchemaVersion: 'course-generation-output-v3',
+} as const
+
+export const MAX_PREVIOUS_COURSES = 2
+export const MAX_EXAMPLE_LENGTH = 1200
+export const MAX_TOTAL_EXAMPLE_LENGTH = 2400
+const routeTitle = z.string().trim().min(1).max(160)
+
+// Normalize early T03 records on read only. New model output always uses arrays.
+const singleExampleSummary = teachingSummarySchema
+  .omit({ exampleBlockIds: true })
+  .extend({ exampleBlockId: courseReferenceIdSchema.nullable() })
+  .transform(({ exampleBlockId, ...summary }) => ({
+    ...summary,
+    exampleBlockIds: exampleBlockId ? [exampleBlockId] : [],
+  }))
+export const storedTeachingSummarySchema = z.union([teachingSummarySchema, singleExampleSummary])
+
+const previousSource = z.strictObject({
+  courseVersionId: entityIdSchema,
+  title: routeTitle,
+  sameScenario: z.boolean(),
+})
+const previousCourse = previousSource
+  .extend({
+    summary: teachingSummarySchema,
+    examples: z
+      .array(courseCodeBlockSchema.refine((block) => block.code.length <= MAX_EXAMPLE_LENGTH))
+      .max(MAX_SUMMARY_EXAMPLES),
+  })
+  .refine(({ summary, examples }) => {
+    const ids = examples.map((block) => block.id)
+    return (
+      new Set(ids).size === ids.length && ids.every((id) => summary.exampleBlockIds.includes(id))
+    )
+  }, 'Examples must be distinct and referenced by the source summary')
+const singleExampleCourse = previousSource
+  .extend({
+    summary: singleExampleSummary,
+    example: courseCodeBlockSchema.nullable(),
+  })
+  .transform(({ example, ...source }) => ({ ...source, examples: example ? [example] : [] }))
+  .pipe(previousCourse)
+
+const courseContextSchema = z.strictObject({
+  stage: routeTitle,
+  nextTitles: z.array(routeTitle).max(2),
+  scenario: z.string().trim().min(1).max(240).nullable(),
+  teachingPlan: teachingPlanSchema.nullable(),
+  previous: z
+    .array(z.union([previousCourse, singleExampleCourse]))
+    .max(MAX_PREVIOUS_COURSES)
+    .refine(
+      (previous) =>
+        previous
+          .flatMap((item) => item.examples)
+          .reduce((sum, block) => sum + block.code.length, 0) <= MAX_TOTAL_EXAMPLE_LENGTH,
+      'Combined source examples exceed the course budget',
+    ),
+})
+
+const baseRequestSchema = z
   .object({
     generationRunId: entityIdSchema,
     model: planGenerationModelSnapshotSchema,
@@ -50,6 +119,21 @@ export const courseGenerationRequestSchema = z
       .max(2),
   })
   .strict()
+
+export const courseContextSnapshotSchema = baseRequestSchema
+  .pick({ goal: true, course: true })
+  .extend({ context: courseContextSchema })
+
+export const courseGenerationRequestSchema = baseRequestSchema
+  .extend({
+    context: courseContextSchema.optional(),
+  })
+  .refine(
+    (request) =>
+      (request.model.promptVersion === CONTINUOUS_COURSE_VERSIONS.promptVersion) ===
+      (request.context !== undefined),
+    'Only v5 requires frozen course context',
+  )
 
 export interface CourseGenerationOptions {
   signal?: AbortSignal
@@ -88,6 +172,15 @@ const courseFields = new Set([
   'scenario',
   'example',
   'misconception',
+  'blocks',
+  'code',
+  'language',
+  'type',
+  'teachingSummary',
+  'concepts',
+  'progress',
+  'openProblem',
+  'exampleBlockIds',
   'exercises',
   'multipleChoice',
   'knowledgePointId',
@@ -121,9 +214,16 @@ export function courseSchemaDiagnostic(error: z.core.$ZodError): CourseOutputDia
 
 export type CourseGenerationRequest = z.infer<typeof courseGenerationRequestSchema>
 export type CourseGenerationOutput =
-  z.infer<typeof courseLearningPackageSchema> | z.infer<typeof legacyCourseLearningPackageSchema>
+  | z.infer<typeof continuousCoursePackageSchema>
+  | z.infer<typeof courseLearningPackageSchema>
+  | z.infer<typeof legacyCourseLearningPackageSchema>
 
 export function courseGenerationSchemaFor(model: CourseGenerationRequest['model']) {
+  if (
+    model.promptVersion === CONTINUOUS_COURSE_VERSIONS.promptVersion &&
+    model.outputSchemaVersion === CONTINUOUS_COURSE_VERSIONS.outputSchemaVersion
+  )
+    return continuousCoursePackageSchema
   if (
     ['course-generation-v3', COURSE_GENERATION_PROMPT_VERSION].includes(model.promptVersion) &&
     model.outputSchemaVersion === COURSE_GENERATION_OUTPUT_SCHEMA_VERSION

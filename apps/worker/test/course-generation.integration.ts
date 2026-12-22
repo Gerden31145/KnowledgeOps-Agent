@@ -1,4 +1,9 @@
-import { SCENARIO_PLAN_VERSIONS, type CourseGenerationRequest } from '@knowledgeops/agent-core'
+import {
+  SCENARIO_PLAN_VERSIONS,
+  CONTINUOUS_COURSE_VERSIONS,
+  courseContextSnapshotSchema,
+  type CourseGenerationRequest,
+} from '@knowledgeops/agent-core'
 import { createDatabaseClient } from '@knowledgeops/database'
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -10,7 +15,10 @@ import {
   scenarioPlan,
   validPlanGenerationOutput,
 } from '../../../packages/agent-core/test/fixtures/plan-generation.js'
-import { validCourseLearningPackage } from '../../../packages/agent-core/test/fixtures/course-generation.js'
+import {
+  continuousCourse,
+  validCourseLearningPackage,
+} from '../../../packages/agent-core/test/fixtures/course-generation.js'
 import { PlanGenerationJobProcessor } from '../src/plan-generation/plan-generation-job-processor.js'
 import { PlanGenerationRunRepository } from '../src/plan-generation/plan-generation-run.repository.js'
 import { FinalizePlanGenerationRun } from '../src/plan-generation/finalize-plan-generation-run.js'
@@ -118,6 +126,287 @@ function courseProcessor(generate: (request: CourseGenerationRequest) => Promise
 describe('M7 course learning package persistence', () => {
   beforeAll(async () => database.$connect())
   afterAll(async () => database.$disconnect())
+
+  const continuousRequests = new CourseGenerationRepository(database, 300_000, undefined, [], true)
+  const continuousPlans = new PlanLifecycleRepository(
+    database,
+    undefined,
+    300_000,
+    'test',
+    [],
+    true,
+  )
+
+  it('M11 freezes only published ancestors, prioritizes scenario then distance and replays the same snapshot', async () => {
+    const input = scenarioPlan('switch')
+    const template = input.stages[0]!.tasks[0]!
+    // a -> b -> c -> d, with an unrelated published root in the same scenario as d.
+    const tasks = ['alpha', 'bravo', 'charlie', 'delta', 'parallel'].map((id, i, ids) => ({
+      ...template,
+      id,
+      title: id,
+      dependsOnTaskIds: i > 0 && i < 4 ? [ids[i - 1]] : [],
+      teaching: { ...template.teaching, scenarioId: i === 2 ? 'vue' : 'browser' },
+    }))
+    const { planRunId, userId } = await processPlan(
+      { ...input, stages: [{ title: 'Browser examples', tasks }] },
+      SCENARIO_PLAN_VERSIONS,
+    )
+    try {
+      const plan = await database.plan.findUniqueOrThrow({ where: { generationRunId: planRunId } })
+      await continuousPlans.confirmPlan(plan.id, userId)
+      const [a, b, c, d, parallel] = await database.task.findMany({
+        where: { stage: { planId: plan.id } },
+        orderBy: { position: 'asc' },
+      })
+      const versions = new Map<string, string>()
+      const snippet = (id: string, length: number) => ({
+        type: 'code' as const,
+        language: 'javascript' as const,
+        id,
+        code: 'x'.repeat(length),
+      })
+      // Simulate exercise passes only. Enqueue, claim, validate and publish through the real repositories.
+      for (const task of [parallel!, a!, b!, c!]) {
+        await database.task.update({ where: { id: task.id }, data: { state: 'READY' } })
+        const { generationRunId } = await continuousRequests.request(task.id, userId)
+        const candidate = structuredClone(continuousCourse)
+        candidate.teachingSummary.progress = task.title
+        if (task.id === a!.id) {
+          candidate.sections[0]!.blocks.push(
+            snippet('too-big-for-remainder', 201),
+            snippet('fits', 200),
+          )
+          candidate.teachingSummary.exampleBlockIds = ['too-big-for-remainder', 'fits']
+        } else if (task.id === b!.id) {
+          candidate.sections[0]!.blocks.push(snippet('setup', 1000), snippet('oversized', 1201))
+          candidate.sections[2]!.blocks.push(snippet('usage', 1200))
+          candidate.teachingSummary.exampleBlockIds = ['usage', 'oversized', 'setup']
+        }
+        const generated = await courseProcessor(async () => candidate).process({ generationRunId })
+        expect(generated.status).toBe('SUCCEEDED')
+        const version = await database.courseVersion.findUniqueOrThrow({
+          where: { generationRunId },
+          include: { exerciseSet: true, generationRun: true },
+        })
+        expect(version.teachingSummary).toEqual(candidate.teachingSummary)
+        expect(version.exerciseSet?.body).toEqual(candidate.exercises)
+        expect(version.content).toEqual({ sections: candidate.sections })
+        if (task.id === c!.id)
+          expect(
+            courseContextSnapshotSchema.parse(version.generationRun.contextSnapshot).context,
+          ).toMatchObject({
+            nextTitles: ['delta'],
+            previous: [
+              { title: 'bravo', sameScenario: false },
+              { title: 'alpha', sameScenario: false },
+            ],
+          })
+        versions.set(task.title, version.id)
+        await database.task.update({ where: { id: task.id }, data: { state: 'PASSED' } })
+      }
+      await database.task.update({ where: { id: d!.id }, data: { state: 'READY' } })
+      const point = await database.knowledgePoint.findFirstOrThrow({ where: { planId: plan.id } })
+      await database.knowledgeMastery.create({
+        data: { userId, knowledgePointId: point.id, level: 'WEAK', score: 20, evidenceCount: 1 },
+      })
+      const { generationRunId } = await continuousRequests.request(d!.id, userId)
+      const run = await database.courseGenerationRun.findUniqueOrThrow({
+        where: { id: generationRunId },
+      })
+      expect(run).toMatchObject(CONTINUOUS_COURSE_VERSIONS)
+      const snapshot = courseContextSnapshotSchema.parse(run.contextSnapshot)
+      expect(snapshot.context).toMatchObject({
+        scenario: input.scenarios[0]!.description,
+        teachingPlan: { problem: template.teaching.problem },
+        previous: [
+          {
+            title: 'bravo',
+            courseVersionId: versions.get('bravo'),
+            sameScenario: true,
+            summary: { exampleBlockIds: ['usage', 'oversized', 'setup'] },
+            examples: [snippet('usage', 1200), snippet('setup', 1000)],
+          },
+          {
+            title: 'alpha',
+            courseVersionId: versions.get('alpha'),
+            sameScenario: true,
+            examples: [snippet('fits', 200)],
+          },
+        ],
+      })
+      expect(JSON.stringify(snapshot)).not.toMatch(
+        /parallel|referenceAnswer|correctOptionId|rubric/,
+      )
+      await database.courseVersion.update({
+        where: { id: versions.get('alpha')! },
+        data: { content: {}, teachingSummary: {} },
+      })
+      await database.task.update({ where: { id: d!.id }, data: { title: 'changed after enqueue' } })
+      await database.knowledgeMastery.updateMany({
+        where: { userId },
+        data: { level: 'MASTERED', score: 100 },
+      })
+      const claimed = await new CourseGenerationRunRepository(database).claimForExecution(
+        generationRunId,
+        new Date(),
+      )
+      expect(claimed).toMatchObject({ status: 'CLAIMED', run: { request: snapshot } })
+      const generate = vi
+        .fn<(request: CourseGenerationRequest) => Promise<unknown>>()
+        .mockResolvedValue(continuousCourse)
+      const processor = courseProcessor(generate)
+      expect((await processor.process({ generationRunId })).status).toBe('SUCCEEDED')
+      expect(generate.mock.calls[0]![0]).toMatchObject(snapshot)
+      expect(generate.mock.calls[0]![0].review).toMatchObject([{ key: point.key, mastery: 'WEAK' }])
+      expect((await processor.process({ generationRunId })).status).toBe('SKIPPED')
+      expect(generate).toHaveBeenCalledOnce()
+    } finally {
+      await database.user.delete({ where: { id: userId } })
+    }
+  })
+
+  it('M11 generates independently on an old plan when its published v4 prerequisite has no summary', async () => {
+    const { plan, userId } = await createCoursePlan()
+    try {
+      const confirmed = await new PlanLifecycleRepository(database).confirmPlan(plan.id, userId)
+      const root = confirmed.readyTaskIds[0]!
+      const run = await database.courseGenerationRun.findFirstOrThrow({
+        where: { course: { taskId: root } },
+      })
+      expect(run.contextSnapshot).toBeNull()
+      expect(
+        (
+          await courseProcessor(async () => validCourseLearningPackage).process({
+            generationRunId: run.id,
+          })
+        ).status,
+      ).toBe('SUCCEEDED')
+      expect(
+        (await database.courseVersion.findUniqueOrThrow({ where: { generationRunId: run.id } }))
+          .teachingSummary,
+      ).toBeNull()
+      await database.task.update({ where: { id: root }, data: { state: 'PASSED' } })
+      const next = plan.stages[0]!.tasks.find(
+        (task) => task.title === 'Connect scheduling to rendering',
+      )!
+      await database.task.update({ where: { id: next.id }, data: { state: 'READY' } })
+      const { generationRunId } = await continuousRequests.request(next.id, userId)
+      const generate = vi
+        .fn<(request: CourseGenerationRequest) => Promise<unknown>>()
+        .mockResolvedValue(continuousCourse)
+      expect((await courseProcessor(generate).process({ generationRunId })).status).toBe(
+        'SUCCEEDED',
+      )
+      expect(generate.mock.calls[0]![0].context).toMatchObject({
+        teachingPlan: null,
+        scenario: null,
+        previous: [],
+      })
+    } finally {
+      await database.user.delete({ where: { id: userId } })
+    }
+  })
+
+  it('M11 rejects a foreign scenario and ignores a dependency edge into another user’s published course', async () => {
+    const owner = await createCoursePlan()
+    const other = await processPlan(scenarioPlan(), SCENARIO_PLAN_VERSIONS)
+    try {
+      const foreign = await database.plan.findUniqueOrThrow({
+        where: { generationRunId: other.planRunId },
+        include: { scenarios: true },
+      })
+      const { readyTaskIds } = await continuousPlans.confirmPlan(foreign.id, other.userId)
+      const prerequisiteTaskId = readyTaskIds[0]!
+      const { generationRunId } = await continuousRequests.request(prerequisiteTaskId, other.userId)
+      expect(
+        (await courseProcessor(async () => continuousCourse).process({ generationRunId })).status,
+      ).toBe('SUCCEEDED')
+      await database.task.update({ where: { id: prerequisiteTaskId }, data: { state: 'PASSED' } })
+
+      const root = owner.plan.stages[0]!.tasks.find(
+        (task) => task.title === 'Explain the event loop',
+      )!
+      await database.course.update({
+        where: { taskId: root.id },
+        data: { scenarioId: foreign.scenarios[0]!.id },
+      })
+      await expect(continuousPlans.confirmPlan(owner.plan.id, owner.userId)).rejects.toThrow(
+        'current plan',
+      )
+      expect(
+        await database.courseGenerationRun.count({ where: { courseId: root.course!.id } }),
+      ).toBe(0)
+      await database.course.update({ where: { taskId: root.id }, data: { scenarioId: null } })
+      await continuousPlans.confirmPlan(owner.plan.id, owner.userId)
+      const next = owner.plan.stages[0]!.tasks.find(
+        (task) => task.title === 'Connect scheduling to rendering',
+      )!
+      await database.taskDependency.create({ data: { taskId: next.id, prerequisiteTaskId } })
+      await database.task.update({ where: { id: next.id }, data: { state: 'READY' } })
+      const accepted = await continuousRequests.request(next.id, owner.userId)
+      const run = await database.courseGenerationRun.findUniqueOrThrow({
+        where: { id: accepted.generationRunId },
+      })
+      expect(courseContextSnapshotSchema.parse(run.contextSnapshot).context.previous).toEqual([])
+    } finally {
+      await database.user.delete({ where: { id: owner.userId } })
+      await database.user.delete({ where: { id: other.userId } })
+    }
+  })
+
+  it.each(['archive', 'rollback', 'invalid snapshot'])(
+    'M11 prevents partial publication on %s',
+    async (failure) => {
+      const { plan, userId } = await createCoursePlan()
+      try {
+        await continuousPlans.confirmPlan(plan.id, userId)
+        const run = await database.courseGenerationRun.findFirstOrThrow({
+          where: { course: { task: { stage: { planId: plan.id } } } },
+          include: { course: true },
+        })
+        if (failure === 'invalid snapshot')
+          await database.courseGenerationRun.update({
+            where: { id: run.id },
+            data: { contextSnapshot: {} },
+          })
+        const generate = vi.fn(async () => {
+          if (failure === 'archive') await continuousPlans.archivePlan(plan.id, userId)
+          return continuousCourse
+        })
+        // Force a database varchar(64) failure on Run.update after the nested version and exercise insert.
+        const processor = new CourseGenerationJobProcessor(
+          new CourseGenerationRunRepository(database),
+          { generate },
+          new FinalizeCourseGenerationRun(
+            database,
+            failure === 'rollback' ? 'x'.repeat(65) : 'test',
+          ),
+        )
+        expect((await processor.process({ generationRunId: run.id })).status).toBe('FAILED')
+        expect(generate).toHaveBeenCalledTimes(failure === 'invalid snapshot' ? 0 : 1)
+        expect(
+          await database.courseGenerationRun.findUniqueOrThrow({
+            where: { id: run.id },
+            include: { courseVersion: true, course: true },
+          }),
+        ).toMatchObject({
+          status: 'FAILED',
+          errorCode:
+            failure === 'rollback' ? 'INTERNAL_ERROR' : 'COURSE_GENERATION_REQUEST_INVALID',
+          courseVersion: null,
+          course: { status: 'FAILED' },
+        })
+        expect(
+          await database.productEvent.count({
+            where: { taskId: run.course.taskId, eventName: 'course_ready' },
+          }),
+        ).toBe(0)
+      } finally {
+        await database.user.delete({ where: { id: userId } })
+      }
+    },
+  )
 
   it.each(['shared', 'switch', 'standalone'] as const)(
     'M11 preserves %s teaching plans and unlocks only dependency roots',

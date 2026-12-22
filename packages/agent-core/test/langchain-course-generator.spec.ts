@@ -1,8 +1,13 @@
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models'
 import { describe, expect, it, vi } from 'vitest'
 
-import { LangChainCourseGenerator } from '../src/index.js'
 import {
+  CONTINUOUS_COURSE_VERSIONS,
+  LangChainCourseGenerator,
+  generateCourseCandidate,
+} from '../src/index.js'
+import {
+  continuousCourse,
   legacyCourseLearningPackage,
   validCourseGenerationRequest,
   validCourseLearningPackage,
@@ -90,6 +95,35 @@ describe('course output diagnostics', () => {
 })
 
 describe('LangChainCourseGenerator prompt versions', () => {
+  it.each(['jsonMode', 'jsonSchema'] as const)(
+    'v5 sends frozen context and accepts zero hints in one %s call',
+    async (method) => {
+      const { factory, invoke } = createModelFactory()
+      invoke.mockResolvedValue({ parsed: continuousCourse, raw: {} })
+      const request = {
+        ...validCourseGenerationRequest,
+        model: { ...validCourseGenerationRequest.model, ...CONTINUOUS_COURSE_VERSIONS },
+        context: {
+          stage: '浏览器基础',
+          nextTitles: ['浏览器渲染'],
+          previous: [],
+          scenario: null,
+          teachingPlan: null,
+        },
+      }
+      const generator = new LangChainCourseGenerator(
+        { apiKey: 'fixture-key', structuredOutputMethod: method },
+        factory,
+      )
+      await expect(generateCourseCandidate(generator, request)).resolves.toEqual(continuousCourse)
+      expect(invoke).toHaveBeenCalledOnce()
+      const [system, human] = invoke.mock.calls[0]![0] as { content: string }[]
+      expect(system!.content).not.toContain('Every section must combine')
+      expect(system!.content).toContain('never invent previous code')
+      expect(system!.content).toContain('exampleBlockIds to up to 3 distinct code block IDs')
+      expect(JSON.parse(human!.content)).toEqual(request)
+    },
+  )
   it('requires a model answer in the current prompt and JSON schema', async () => {
     const { factory, invoke } = createModelFactory()
     const generator = new LangChainCourseGenerator(

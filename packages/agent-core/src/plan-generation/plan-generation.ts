@@ -214,14 +214,14 @@ export const planGenerationOutputSchema = planGenerationOutputShapeSchema.superR
 
 const scenarioId = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/)
 const outlineText = z.string().trim().min(1).max(240)
+export const teachingPlanSchema = z.strictObject({
+  startingPoint: outlineText,
+  problem: outlineText,
+  expectedResult: outlineText,
+  handoff: outlineText.nullable(),
+})
 const scenarioTaskSchema = generatedTaskSchema.safeExtend({
-  teaching: z.strictObject({
-    scenarioId: scenarioId.nullable(),
-    startingPoint: outlineText,
-    problem: outlineText,
-    expectedResult: outlineText,
-    handoff: outlineText.nullable(),
-  }),
+  teaching: teachingPlanSchema.extend({ scenarioId: scenarioId.nullable() }),
 })
 
 // safeExtend preserves the existing plan, dependency and knowledge point checks.

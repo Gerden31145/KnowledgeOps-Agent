@@ -95,45 +95,156 @@ export const exerciseSetBodySchema = legacyExerciseSetSchema.extend({
   }),
 })
 
+function checkPackageIds(
+  learningPackage: {
+    sections: { id: string }[]
+    exercises: z.infer<typeof legacyExerciseSetSchema>
+  },
+  context: z.RefinementCtx,
+) {
+  const sectionIds = new Set(learningPackage.sections.map((section) => section.id))
+  if (sectionIds.size !== learningPackage.sections.length) {
+    context.addIssue({
+      code: 'custom',
+      message: 'Section IDs must be unique',
+      path: ['sections'],
+    })
+  }
+  const questionIds = new Set(
+    learningPackage.exercises.multipleChoice.map((question) => question.id),
+  )
+  if (questionIds.size !== learningPackage.exercises.multipleChoice.length) {
+    context.addIssue({
+      code: 'custom',
+      message: 'Question IDs must be unique',
+      path: ['exercises', 'multipleChoice'],
+    })
+  }
+  if (questionIds.has(learningPackage.exercises.followUp.id)) {
+    context.addIssue({
+      code: 'custom',
+      message: 'The follow-up question ID must be unique',
+      path: ['exercises', 'followUp', 'id'],
+    })
+  }
+}
+
 export const legacyCourseLearningPackageSchema = z
   .object({
     sections: z.array(courseSectionSchema).min(3).max(6),
     exercises: legacyExerciseSetSchema,
   })
   .strict()
-  .superRefine((learningPackage, context) => {
-    const sectionIds = new Set(learningPackage.sections.map((section) => section.id))
-    if (sectionIds.size !== learningPackage.sections.length) {
-      context.addIssue({
-        code: 'custom',
-        message: 'Section IDs must be unique',
-        path: ['sections'],
-      })
-    }
-    const questionIds = new Set(
-      learningPackage.exercises.multipleChoice.map((question) => question.id),
-    )
-    if (questionIds.size !== learningPackage.exercises.multipleChoice.length) {
-      context.addIssue({
-        code: 'custom',
-        message: 'Question IDs must be unique',
-        path: ['exercises', 'multipleChoice'],
-      })
-    }
-    if (questionIds.has(learningPackage.exercises.followUp.id)) {
-      context.addIssue({
-        code: 'custom',
-        message: 'The follow-up question ID must be unique',
-        path: ['exercises', 'followUp', 'id'],
-      })
-    }
-  })
+  .superRefine(checkPackageIds)
 
 export const courseLearningPackageSchema = legacyCourseLearningPackageSchema.safeExtend({
   exercises: legacyExerciseSetSchema.extend({
     followUp: followUpExerciseSchema.extend({ referenceAnswer: followUpReferenceAnswerSchema }),
   }),
 })
+
+export const courseCodeBlockSchema = z.strictObject({
+  type: z.literal('code'),
+  id: courseReferenceIdSchema,
+  language: z.enum([
+    'javascript',
+    'typescript',
+    'jsx',
+    'tsx',
+    'vue',
+    'html',
+    'xml',
+    'css',
+    'json',
+    'shell',
+    'markdown',
+    'java',
+    'go',
+    'rust',
+    'python',
+    'sql',
+  ]),
+  code: z.string().max(2_000).regex(/\S/),
+})
+
+export const flexibleCourseSectionSchema = z.strictObject({
+  id: courseReferenceIdSchema,
+  title: courseSectionSchema.shape.title,
+  blocks: z
+    .array(
+      z.union([
+        z.strictObject({
+          type: z.enum(['text', 'hint']),
+          text: z.string().trim().min(1).max(2_000),
+        }),
+        courseCodeBlockSchema,
+      ]),
+    )
+    .min(1)
+    .max(8)
+    .refine(
+      (blocks) => blocks.some((block) => block.type === 'text'),
+      'Each section needs explanatory text',
+    ),
+})
+
+export const MAX_SUMMARY_EXAMPLES = 3
+export const teachingSummarySchema = z.strictObject({
+  concepts: z.array(z.string().trim().min(1).max(80)).min(1).max(4),
+  progress: z.string().trim().min(1).max(240),
+  openProblem: z.string().trim().min(1).max(240).nullable(),
+  exampleBlockIds: z
+    .array(courseReferenceIdSchema)
+    .max(MAX_SUMMARY_EXAMPLES)
+    .refine((ids) => new Set(ids).size === ids.length, 'Example IDs must be unique'),
+})
+
+export const continuousCoursePackageSchema = z
+  .strictObject({
+    sections: z.array(flexibleCourseSectionSchema).min(3).max(6),
+    teachingSummary: teachingSummarySchema,
+    exercises: courseLearningPackageSchema.shape.exercises,
+  })
+  .superRefine(checkPackageIds)
+  .superRefine(({ sections, teachingSummary, exercises }, context) => {
+    const answer = exercises.followUp.referenceAnswer
+    const material = [
+      ...teachingSummary.concepts,
+      teachingSummary.progress,
+      teachingSummary.openProblem,
+      ...sections.flatMap((section) => [
+        section.title,
+        ...section.blocks.map((block) => (block.type === 'code' ? block.code : block.text)),
+      ]),
+    ]
+    if (material.some((text) => text?.includes(answer)))
+      context.addIssue({
+        code: 'custom',
+        path: ['exercises', 'followUp', 'referenceAnswer'],
+        message: 'Reference answer copied into lesson material',
+      })
+    const codes = new Set<string>()
+    sections.forEach(({ blocks }, i) =>
+      blocks.forEach((block, j) => {
+        if (block.type !== 'code') return
+        if (codes.has(block.id))
+          context.addIssue({
+            code: 'custom',
+            path: ['sections', i, 'blocks', j, 'id'],
+            message: 'Duplicate code ID',
+          })
+        codes.add(block.id)
+      }),
+    )
+    teachingSummary.exampleBlockIds.forEach((id, index) => {
+      if (!codes.has(id))
+        context.addIssue({
+          code: 'custom',
+          path: ['teachingSummary', 'exampleBlockIds', index],
+          message: 'Unknown code ID',
+        })
+    })
+  })
 
 export const publicMultipleChoiceQuestionSchema = z
   .object({

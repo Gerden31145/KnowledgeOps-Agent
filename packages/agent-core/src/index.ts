@@ -38,6 +38,12 @@ export {
 export {
   COURSE_GENERATION_OUTPUT_SCHEMA_VERSION,
   COURSE_GENERATION_PROMPT_VERSION,
+  CONTINUOUS_COURSE_VERSIONS,
+  MAX_PREVIOUS_COURSES,
+  MAX_EXAMPLE_LENGTH,
+  MAX_TOTAL_EXAMPLE_LENGTH,
+  storedTeachingSummarySchema,
+  courseContextSnapshotSchema,
   InvalidCourseGenerationOutputError,
   InvalidCourseGenerationRequestError,
   courseGenerationRequestSchema,

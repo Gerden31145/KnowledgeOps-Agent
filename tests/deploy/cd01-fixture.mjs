@@ -3,7 +3,11 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { setTimeout } from 'node:timers/promises'
-import { SCENARIO_PLAN_VERSIONS } from '@knowledgeops/agent-core'
+import {
+  CONTINUOUS_COURSE_VERSIONS,
+  SCENARIO_PLAN_VERSIONS,
+  courseContextSnapshotSchema,
+} from '@knowledgeops/agent-core'
 import { createDatabaseClient } from '@knowledgeops/database'
 
 const url = new URL(process.env.DATABASE_URL)
@@ -64,6 +68,113 @@ try {
       })
     })
     console.log(JSON.stringify({ event: 'cd01-seeded', runId, goalId, userId }))
+  } else if (action === 'course') {
+    // Optional Worker-only smoke after check. No public API can request v5 yet.
+    const planRunId = process.argv[3]
+    assert.match(planRunId ?? '', /^[a-f\d-]{36}$/i)
+    const plan = await database.plan.findFirstOrThrow({
+      where: { generationRunId: planRunId, goal: { user: { githubLogin: 'cd01-synthetic-user' } } },
+      include: {
+        goal: true,
+        stages: {
+          include: {
+            tasks: {
+              where: { prerequisites: { none: {} } },
+              include: {
+                course: {
+                  include: {
+                    scenario: true,
+                    knowledge: { include: { knowledgePoint: true } },
+                    generationRuns: true,
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    })
+    const stage = plan.stages[0]
+    const task = stage.tasks[0]
+    const course = task.course
+    let runId = course.generationRuns[0]?.id
+    if (!runId) {
+      runId = randomUUID()
+      const contextSnapshot = courseContextSnapshotSchema.parse({
+        goal: { title: plan.goal.title, currentLevel: plan.goal.currentLevel },
+        course: {
+          taskId: task.id,
+          title: task.title,
+          description: task.description,
+          estimatedMinutes: task.estimatedMinutes,
+          knowledgePoints: course.knowledge.map(({ knowledgePoint: p }) => ({
+            id: p.key,
+            title: p.title,
+            description: p.description,
+          })),
+        },
+        context: {
+          stage: stage.title,
+          scenario: course.scenario.description,
+          teachingPlan: course.teachingPlan,
+          nextTitles: [],
+          previous: [],
+        },
+      })
+      await database.$transaction([
+        database.plan.update({
+          where: { id: plan.id, status: 'DRAFT' },
+          data: { status: 'ACTIVE', confirmedAt: new Date() },
+        }),
+        database.task.update({
+          where: { id: task.id },
+          data: { state: 'READY', course: { update: { status: 'GENERATING' } } },
+        }),
+        database.courseGenerationRun.create({
+          data: {
+            id: runId,
+            courseId: course.id,
+            modelCatalogId: 'cd01-model',
+            modelProvider: 'openai',
+            modelName: 'cd01-fake',
+            ...CONTINUOUS_COURSE_VERSIONS,
+            contextSnapshot,
+            deadlineAt: new Date(Date.now() + 120_000),
+          },
+        }),
+        database.outboxEvent.create({
+          data: {
+            type: 'COURSE_GENERATION_REQUESTED',
+            aggregateId: runId,
+            deduplicationKey: `course-generation-requested-${runId}`,
+            payload: { generationRunId: runId },
+          },
+        }),
+      ])
+    }
+    const until = Date.now() + 30_000
+    let run
+    do {
+      run = await database.courseGenerationRun.findUniqueOrThrow({
+        where: { id: runId },
+        include: { course: true, courseVersion: { include: { exerciseSet: true } } },
+      })
+      if (run.status !== 'QUEUED' && run.status !== 'RUNNING') break
+      await setTimeout(500)
+    } while (Date.now() < until)
+    assert.equal(run.status, 'SUCCEEDED', run.errorCode ?? run.status)
+    assert.equal(run.course.status, 'READY')
+    assert.equal(run.courseVersion.content.sections.length, 3)
+    assert.equal(run.courseVersion.teachingSummary.progress, 'Packaged the application.')
+    assert.deepEqual(run.courseVersion.teachingSummary.exampleBlockIds, ['build', 'run'])
+    assert.equal(run.courseVersion.exerciseSet.body.multipleChoice.length, 4)
+    console.log(
+      JSON.stringify({
+        event: 'cd01-course-verified',
+        runId,
+        courseVersionId: run.courseVersion.id,
+      }),
+    )
   } else if (action === 'check') {
     const runId = process.argv[3]
     assert.match(runId ?? '', /^[a-f\d-]{36}$/i, 'Pass the exact runId printed by seed')
@@ -116,7 +227,7 @@ try {
       }),
     )
   } else {
-    throw new Error('Usage: node --input-type=module - seed|check [runId]')
+    throw new Error('Usage: node --input-type=module - seed|check|course [planRunId]')
   }
 } finally {
   await database.$disconnect()

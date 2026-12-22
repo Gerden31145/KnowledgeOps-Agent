@@ -500,6 +500,7 @@ model CourseGenerationRun {
   promptVersion        String                 @map("prompt_version") @db.VarChar(64)
   outputSchemaVersion  String                 @map("output_schema_version") @db.VarChar(64)
   profileSnapshot      Json                   @default("[]") @map("profile_snapshot") @db.JsonB
+  contextSnapshot      Json?                  @map("context_snapshot") @db.JsonB
   errorCode            String?                @map("error_code") @db.VarChar(64)
   errorMessage         String?                @map("error_message") @db.VarChar(500)
   version              Int                    @default(0)
@@ -526,6 +527,7 @@ model CourseVersion {
   generationRunId String              @unique @map("generation_run_id") @db.Uuid
   version         Int
   content         Json                @db.JsonB
+  teachingSummary Json?               @map("teaching_summary") @db.JsonB
   course          Course              @relation(fields: [courseId], references: [id], onDelete: Cascade)
   generationRun   CourseGenerationRun @relation(fields: [generationRunId], references: [id], onDelete: Restrict)
   exerciseSet     ExerciseSet?
