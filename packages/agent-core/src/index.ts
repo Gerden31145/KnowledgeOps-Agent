@@ -14,6 +14,7 @@ export {
   InvalidPlanGenerationOutputError,
   InvalidPlanGenerationRequestError,
   generatePlanCandidate,
+  planSchemaFor,
   planGenerationOutputSchema,
   planGenerationRequestSchema,
   type PlanGenerationOptions,

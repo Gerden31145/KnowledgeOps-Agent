@@ -1,3 +1,8 @@
+import {
+  PLAN_GENERATION_OUTPUT_SCHEMA_VERSION,
+  PLAN_GENERATION_PROMPT_VERSION,
+  planSchemaFor,
+} from '@knowledgeops/agent-core'
 import { modelCatalogIdSchema, modelPricingSchema } from '@knowledgeops/contracts'
 import { LOG_LEVELS } from '@knowledgeops/observability'
 import { isAbsolute } from 'node:path'
@@ -94,8 +99,13 @@ const apiEnvironmentSchema = z
       .trim()
       .min(1)
       .max(64)
-      .default('plan-generation-output-v3'),
-    PLAN_GENERATION_PROMPT_VERSION: z.string().trim().min(1).max(64).default('plan-generation-v3'),
+      .default(PLAN_GENERATION_OUTPUT_SCHEMA_VERSION),
+    PLAN_GENERATION_PROMPT_VERSION: z
+      .string()
+      .trim()
+      .min(1)
+      .max(64)
+      .default(PLAN_GENERATION_PROMPT_VERSION),
     PLAN_GENERATION_TIMEOUT_MS: z.coerce
       .number()
       .int()
@@ -123,6 +133,23 @@ const apiEnvironmentSchema = z
     ),
   })
   .superRefine((environment, context) => {
+    if (
+      !planSchemaFor({
+        promptVersion: environment.PLAN_GENERATION_PROMPT_VERSION,
+        outputSchemaVersion: environment.PLAN_GENERATION_OUTPUT_SCHEMA_VERSION,
+      })
+    ) {
+      for (const field of [
+        'PLAN_GENERATION_PROMPT_VERSION',
+        'PLAN_GENERATION_OUTPUT_SCHEMA_VERSION',
+      ]) {
+        context.addIssue({
+          code: 'custom',
+          path: [field],
+          message: 'unsupported plan version pair',
+        })
+      }
+    }
     // 字段格式校验已生成 issue；不要在错误输入上 new URL 抛出带原值的异常。
     if (
       !z.url().safeParse(environment.WEB_ORIGIN).success ||

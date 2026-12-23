@@ -422,6 +422,7 @@ describe('M7 course learning package persistence', () => {
     ['rollback', 'INTERNAL_ERROR'],
     ['invalid snapshot', 'COURSE_GENERATION_REQUEST_INVALID'],
     ['malformed exercises', 'MODEL_OUTPUT_INVALID'],
+    ['copied answer', 'MODEL_OUTPUT_INVALID'],
   ] as const)('M11 prevents partial publication on %s', async (failure, errorCode) => {
     const { plan, userId } = await createCoursePlan()
     try {
@@ -437,6 +438,12 @@ describe('M7 course learning package persistence', () => {
         })
       const generate = vi.fn(async () => {
         if (failure === 'archive') await continuousPlans.archivePlan(plan.id, userId)
+        if (failure === 'copied answer') {
+          const candidate = structuredClone(continuousCourse)
+          const { followUp, multipleChoice } = candidate.exercises
+          multipleChoice[0]!.prompt += followUp.referenceAnswer
+          return candidate
+        }
         if (failure === 'malformed exercises') {
           // T05 observed three choices and a misplaced follow-up. Reproduce the shape only.
           const { multipleChoice, followUp } = continuousCourse.exercises

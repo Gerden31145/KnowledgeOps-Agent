@@ -1,3 +1,4 @@
+import { continuousCoursePackageSchema } from '@knowledgeops/contracts'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -42,6 +43,75 @@ describe('course learning package generation', () => {
       await expect(generateCourseCandidate(port, request)).rejects.toBeInstanceOf(
         InvalidCourseGenerationRequestError,
       )
+  })
+
+  it.each([
+    'inline code',
+    'adjacent blocks',
+    'fenced answer',
+    'summary',
+    'follow-up prompt',
+    'choice prompt',
+    'option',
+  ])('rejects a visible copy of the reference answer in %s', async (location) => {
+    const candidate = continuousCoursePackageSchema.parse(continuousCourse)
+    const { followUp, multipleChoice } = candidate.exercises
+    const answer = followUp.referenceAnswer
+    const formatted = answer.replaceAll('nextTick', '`nextTick`')
+    const blocks = candidate.sections[0]!.blocks
+    switch (location) {
+      case 'inline code':
+        blocks.push({ type: 'text', text: formatted })
+        break
+      case 'adjacent blocks':
+        blocks.push(
+          { type: 'text', text: answer.slice(0, 9) },
+          { type: 'text', text: answer.slice(9) },
+        )
+        break
+      case 'fenced answer':
+        followUp.referenceAnswer = '```js\nconsole.log(`result: ${value}`)\n```'
+        blocks.push({
+          type: 'code',
+          id: 'result',
+          language: 'javascript',
+          code: 'console.log(`result: ${value}`)',
+        })
+        break
+      case 'summary':
+        candidate.teachingSummary.progress = formatted
+        break
+      case 'follow-up prompt':
+        followUp.prompt += answer
+        break
+      case 'choice prompt':
+        multipleChoice[0]!.prompt += answer
+        break
+      case 'option':
+        multipleChoice[0]!.options[0]!.text = answer
+    }
+    await expect(
+      generateCourseCandidate({ generate: async () => candidate }, v5),
+    ).rejects.toMatchObject({
+      diagnostic: {
+        failureType: 'SCHEMA_VALIDATION',
+        schemaIssues: [{ path: 'exercises.followUp.referenceAnswer' }],
+      },
+    })
+  })
+
+  it('also protects the default v4 output while allowing a partial teaching example', async () => {
+    const candidate = structuredClone(validCourseLearningPackage)
+    const { followUp, multipleChoice } = candidate.exercises
+    const port = { generate: async () => candidate }
+    multipleChoice[0]!.prompt += followUp.referenceAnswer.slice(0, 20)
+    await expect(generateCourseCandidate(port, validCourseGenerationRequest)).resolves.toEqual(
+      candidate,
+    )
+    multipleChoice[0]!.prompt += followUp.referenceAnswer.slice(20)
+    await expect(
+      generateCourseCandidate(port, validCourseGenerationRequest),
+    ).rejects.toBeInstanceOf(InvalidCourseGenerationOutputError)
   })
 
   it('allows an optional hint without any code example', async () => {

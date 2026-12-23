@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import { entityIdSchema } from '../shared/primitives.js'
+import { courseReadingBlocks, visibleBlockText, visibleRichText } from './course-reading.js'
 
 export const COURSE_GENERATION_PROMPT_VERSION = 'course-generation-v4'
 export const COURSE_GENERATION_OUTPUT_SCHEMA_VERSION = 'course-generation-output-v2'
@@ -137,11 +138,13 @@ export const legacyCourseLearningPackageSchema = z
   .strict()
   .superRefine(checkPackageIds)
 
-export const courseLearningPackageSchema = legacyCourseLearningPackageSchema.safeExtend({
-  exercises: legacyExerciseSetSchema.extend({
-    followUp: followUpExerciseSchema.extend({ referenceAnswer: followUpReferenceAnswerSchema }),
-  }),
+const generatedExercisesSchema = legacyExerciseSetSchema.extend({
+  followUp: followUpExerciseSchema.extend({ referenceAnswer: followUpReferenceAnswerSchema }),
 })
+
+export const courseLearningPackageSchema = legacyCourseLearningPackageSchema
+  .safeExtend({ exercises: generatedExercisesSchema })
+  .superRefine(checkReferenceAnswer)
 
 export const courseCodeBlockSchema = z.strictObject({
   type: z.literal('code'),
@@ -213,30 +216,69 @@ export const teachingSummarySchema = z.strictObject({
     .refine((ids) => new Set(ids).size === ids.length, 'Example IDs must be unique'),
 })
 
+// 仅在生成时检查完整答案。忽略排版和块间空白，不改变选文校验或历史课程读取。
+function checkReferenceAnswer(
+  {
+    sections,
+    exercises,
+    teachingSummary,
+  }: {
+    sections: CourseSection[]
+    exercises: z.infer<typeof generatedExercisesSchema>
+    teachingSummary?: z.infer<typeof teachingSummarySchema>
+  },
+  context: z.RefinementCtx,
+) {
+  const { followUp, multipleChoice } = exercises
+  const answer = followUp.referenceAnswer
+  const compact = (value: string) => value.replace(/\s+/gu, '')
+  const visibleAnswer = compact(visibleRichText(answer))
+  const material = [
+    followUp.prompt,
+    ...multipleChoice.flatMap(({ prompt, options }) => [
+      prompt,
+      ...options.map(({ text }) => text),
+    ]),
+  ]
+  if (teachingSummary) {
+    material.push(
+      ...teachingSummary.concepts,
+      teachingSummary.progress,
+      teachingSummary.openProblem ?? '',
+    )
+  }
+  const containsAnswer = (text: string) =>
+    visibleAnswer.length > 0 && compact(text).includes(visibleAnswer)
+  // 同一小节的块能连续阅读。独立的题干、选项和摘要字段分别检查，避免拼出无关答案。
+  const copied =
+    sections.some((section) => {
+      const blocks = courseReadingBlocks(section)
+      return (
+        section.title.includes(answer) ||
+        blocks.some((block) =>
+          (block.type === 'code' ? block.code : block.text).includes(answer),
+        ) ||
+        containsAnswer(section.title + blocks.map(visibleBlockText).join(''))
+      )
+    }) || material.some((text) => text.includes(answer) || containsAnswer(visibleRichText(text)))
+  if (copied) {
+    context.addIssue({
+      code: 'custom',
+      path: ['exercises', 'followUp', 'referenceAnswer'],
+      message: 'Reference answer copied into lesson material',
+    })
+  }
+}
+
 export const continuousCoursePackageSchema = z
   .strictObject({
     sections: z.array(flexibleCourseSectionSchema).min(3).max(6),
     teachingSummary: teachingSummarySchema,
-    exercises: courseLearningPackageSchema.shape.exercises,
+    exercises: generatedExercisesSchema,
   })
   .superRefine(checkPackageIds)
-  .superRefine(({ sections, teachingSummary, exercises }, context) => {
-    const answer = exercises.followUp.referenceAnswer
-    const material = [
-      ...teachingSummary.concepts,
-      teachingSummary.progress,
-      teachingSummary.openProblem,
-      ...sections.flatMap((section) => [
-        section.title,
-        ...section.blocks.map((block) => (block.type === 'code' ? block.code : block.text)),
-      ]),
-    ]
-    if (material.some((text) => text?.includes(answer)))
-      context.addIssue({
-        code: 'custom',
-        path: ['exercises', 'followUp', 'referenceAnswer'],
-        message: 'Reference answer copied into lesson material',
-      })
+  .superRefine(checkReferenceAnswer)
+  .superRefine(({ sections, teachingSummary }, context) => {
     const codes = new Set<string>()
     sections.forEach(({ blocks }, i) =>
       blocks.forEach((block, j) => {

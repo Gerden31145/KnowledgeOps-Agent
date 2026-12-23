@@ -276,7 +276,9 @@ export type PlanGenerationRequest = z.infer<typeof planGenerationRequestSchema>
 export type PlanGenerationOutput =
   z.infer<typeof planGenerationOutputSchema> | z.infer<typeof scenarioPlanOutputSchema>
 
-export function planSchemaFor(model: PlanGenerationRequest['model']) {
+export function planSchemaFor(
+  model: Pick<PlanGenerationRequest['model'], 'promptVersion' | 'outputSchemaVersion'>,
+) {
   if (
     model.promptVersion === SCENARIO_PLAN_VERSIONS.promptVersion &&
     model.outputSchemaVersion === SCENARIO_PLAN_VERSIONS.outputSchemaVersion

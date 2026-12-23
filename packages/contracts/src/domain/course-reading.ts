@@ -79,10 +79,14 @@ export function courseReadingBlocks(section: CourseSection): ReadingBlock[] {
   ]
 }
 
-function visibleBlockText(block: ReadingBlock): string {
+export function visibleBlockText(block: ReadingBlock): string {
   if (block.type === 'heading') return block.text
   if (block.type === 'code') return block.code
-  return parseCourseRichText(block.text)
+  return visibleRichText(block.text)
+}
+
+export function visibleRichText(text: string): string {
+  return parseCourseRichText(text)
     .map((part) =>
       part.type === 'code'
         ? part.code

@@ -25,6 +25,27 @@ describe('API environment', () => {
     expect(environment.PLAN_GENERATION_OUTPUT_SCHEMA_VERSION).toBe('plan-generation-output-v3')
   })
 
+  it('accepts the scenario plan version pair independently of course generation', () => {
+    const environment = readApiEnvironment({
+      PLAN_GENERATION_PROMPT_VERSION: 'plan-generation-v4',
+      PLAN_GENERATION_OUTPUT_SCHEMA_VERSION: 'plan-generation-output-v4',
+    })
+    expect(environment.CONTINUOUS_COURSES).toBe(false)
+  })
+
+  it.each([
+    { PLAN_GENERATION_PROMPT_VERSION: 'plan-generation-v4' },
+    { PLAN_GENERATION_OUTPUT_SCHEMA_VERSION: 'plan-generation-output-v4' },
+    {
+      PLAN_GENERATION_PROMPT_VERSION: 'plan-generation-v99',
+      PLAN_GENERATION_OUTPUT_SCHEMA_VERSION: 'plan-generation-output-v99',
+    },
+  ])('rejects unsupported plan versions at startup without printing values (%#)', (config) => {
+    expect(() => readApiEnvironment(config)).toThrow(
+      /^Invalid API environment fields: PLAN_GENERATION_PROMPT_VERSION, PLAN_GENERATION_OUTPUT_SCHEMA_VERSION$/,
+    )
+  })
+
   it('only enables continuous course generation by explicit opt-in', () => {
     expect(readApiEnvironment({}).CONTINUOUS_COURSES).toBe(false)
     expect(readApiEnvironment({ CONTINUOUS_COURSES: 'false' }).CONTINUOUS_COURSES).toBe(false)
