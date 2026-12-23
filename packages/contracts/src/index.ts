@@ -71,6 +71,13 @@ export {
   COURSE_GENERATION_PROMPT_VERSION,
   COURSE_KNOWLEDGE_ROLES,
   COURSE_STATUSES,
+  continuousCoursePackageSchema,
+  courseCodeBlockSchema,
+  courseContentSchema,
+  readableCourseSectionSchema,
+  flexibleCourseSectionSchema,
+  teachingSummarySchema,
+  MAX_SUMMARY_EXAMPLES,
   courseGenerationSummarySchema,
   courseKnowledgePointSchema,
   courseKnowledgeRoleSchema,
@@ -94,6 +101,12 @@ export {
   type CourseStatus,
   type ExerciseSetBody,
 } from './domain/course.js'
+export {
+  courseReadingBlocks,
+  isCourseSelection,
+  parseCourseInlineText,
+  parseCourseRichText,
+} from './domain/course-reading.js'
 export {
   COURSE_QUESTION_DEPTHS,
   COURSE_QUESTION_STATUSES,

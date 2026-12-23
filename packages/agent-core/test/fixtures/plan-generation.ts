@@ -74,3 +74,31 @@ export const validPlanGenerationOutput = {
     },
   ],
 } as const satisfies PlanGenerationOutput
+
+// Two independent entry points, then a course requiring both, across a stage boundary.
+export function scenarioPlan(mode: 'shared' | 'switch' | 'standalone' = 'shared') {
+  const browser = { id: 'browser', description: '浏览器中点击按钮后更新页面。' }
+  const vue = { id: 'vue', description: 'Vue 组件批量更新计数。' }
+  const scenarios = mode === 'standalone' ? [] : mode === 'shared' ? [browser] : [browser, vue]
+  const tasks = validPlanGenerationOutput.stages[0].tasks.map((task, index) => ({
+    ...task,
+    dependsOnTaskIds: index === 2 ? ['event-loop', 'browser-rendering'] : [],
+    teaching: {
+      scenarioId:
+        mode === 'standalone' ? null : mode === 'switch' && index === 2 ? vue.id : browser.id,
+      startingPoint: ['点击后安排微任务', '点击后修改样式', '改用组件观察框架对更新时机的影响'][
+        index
+      ]!,
+      problem: ['什么时候执行回调？', '何时看到样式变化？', '何时能读取新 DOM？'][index]!,
+      expectedResult: ['预测回调顺序', '解释渲染时机', '验证 nextTick 之后的值'][index]!,
+      handoff: index === 2 ? null : '进一步分析 Vue 更新时机。',
+    },
+  }))
+  return {
+    scenarios,
+    stages: [
+      { title: '浏览器基础', tasks: tasks.slice(0, 2) },
+      { title: '框架调度', tasks: tasks.slice(2) },
+    ],
+  }
+}

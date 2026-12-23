@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import { entityIdSchema } from '../shared/primitives.js'
+import { courseReadingBlocks, visibleBlockText, visibleRichText } from './course-reading.js'
 
 export const COURSE_GENERATION_PROMPT_VERSION = 'course-generation-v4'
 export const COURSE_GENERATION_OUTPUT_SCHEMA_VERSION = 'course-generation-output-v2'
@@ -95,45 +96,211 @@ export const exerciseSetBodySchema = legacyExerciseSetSchema.extend({
   }),
 })
 
+function checkPackageIds(
+  learningPackage: {
+    sections: { id: string }[]
+    exercises: z.infer<typeof legacyExerciseSetSchema>
+  },
+  context: z.RefinementCtx,
+) {
+  const sectionIds = new Set(learningPackage.sections.map((section) => section.id))
+  if (sectionIds.size !== learningPackage.sections.length) {
+    context.addIssue({
+      code: 'custom',
+      message: 'Section IDs must be unique',
+      path: ['sections'],
+    })
+  }
+  const questionIds = new Set(
+    learningPackage.exercises.multipleChoice.map((question) => question.id),
+  )
+  if (questionIds.size !== learningPackage.exercises.multipleChoice.length) {
+    context.addIssue({
+      code: 'custom',
+      message: 'Question IDs must be unique',
+      path: ['exercises', 'multipleChoice'],
+    })
+  }
+  if (questionIds.has(learningPackage.exercises.followUp.id)) {
+    context.addIssue({
+      code: 'custom',
+      message: 'The follow-up question ID must be unique',
+      path: ['exercises', 'followUp', 'id'],
+    })
+  }
+}
+
 export const legacyCourseLearningPackageSchema = z
   .object({
     sections: z.array(courseSectionSchema).min(3).max(6),
     exercises: legacyExerciseSetSchema,
   })
   .strict()
-  .superRefine((learningPackage, context) => {
-    const sectionIds = new Set(learningPackage.sections.map((section) => section.id))
-    if (sectionIds.size !== learningPackage.sections.length) {
-      context.addIssue({
-        code: 'custom',
-        message: 'Section IDs must be unique',
-        path: ['sections'],
-      })
-    }
-    const questionIds = new Set(
-      learningPackage.exercises.multipleChoice.map((question) => question.id),
-    )
-    if (questionIds.size !== learningPackage.exercises.multipleChoice.length) {
-      context.addIssue({
-        code: 'custom',
-        message: 'Question IDs must be unique',
-        path: ['exercises', 'multipleChoice'],
-      })
-    }
-    if (questionIds.has(learningPackage.exercises.followUp.id)) {
-      context.addIssue({
-        code: 'custom',
-        message: 'The follow-up question ID must be unique',
-        path: ['exercises', 'followUp', 'id'],
-      })
-    }
-  })
+  .superRefine(checkPackageIds)
 
-export const courseLearningPackageSchema = legacyCourseLearningPackageSchema.safeExtend({
-  exercises: legacyExerciseSetSchema.extend({
-    followUp: followUpExerciseSchema.extend({ referenceAnswer: followUpReferenceAnswerSchema }),
-  }),
+const generatedExercisesSchema = legacyExerciseSetSchema.extend({
+  followUp: followUpExerciseSchema.extend({ referenceAnswer: followUpReferenceAnswerSchema }),
 })
+
+export const courseLearningPackageSchema = legacyCourseLearningPackageSchema
+  .safeExtend({ exercises: generatedExercisesSchema })
+  .superRefine(checkReferenceAnswer)
+
+export const courseCodeBlockSchema = z.strictObject({
+  type: z.literal('code'),
+  id: courseReferenceIdSchema,
+  language: z.enum([
+    'javascript',
+    'typescript',
+    'jsx',
+    'tsx',
+    'vue',
+    'html',
+    'xml',
+    'css',
+    'json',
+    'shell',
+    'markdown',
+    'java',
+    'go',
+    'rust',
+    'python',
+    'sql',
+  ]),
+  code: z.string().max(2_000).regex(/\S/),
+})
+
+export const flexibleCourseSectionSchema = z.strictObject({
+  id: courseReferenceIdSchema,
+  title: courseSectionSchema.shape.title,
+  blocks: z
+    .array(
+      z.union([
+        z.strictObject({
+          type: z.enum(['text', 'hint']),
+          text: z.string().trim().min(1).max(2_000),
+        }),
+        courseCodeBlockSchema,
+      ]),
+    )
+    .min(1)
+    .max(8)
+    .refine(
+      (blocks) => blocks.some((block) => block.type === 'text'),
+      'Each section needs explanatory text',
+    ),
+})
+
+// 两种格式只在读取已发布的课程时兼容。生成时仍按 Run 版本严格校验。
+export const readableCourseSectionSchema = z.union([
+  courseSectionSchema,
+  flexibleCourseSectionSchema,
+])
+export const courseContentSchema = z.strictObject({
+  sections: z
+    .array(readableCourseSectionSchema)
+    .refine(
+      (sections) => new Set(sections.map(({ id }) => id)).size === sections.length,
+      'Section IDs must be unique',
+    ),
+})
+
+export const MAX_SUMMARY_EXAMPLES = 3
+export const teachingSummarySchema = z.strictObject({
+  concepts: z.array(z.string().trim().min(1).max(80)).min(1).max(4),
+  progress: z.string().trim().min(1).max(240),
+  openProblem: z.string().trim().min(1).max(240).nullable(),
+  exampleBlockIds: z
+    .array(courseReferenceIdSchema)
+    .max(MAX_SUMMARY_EXAMPLES)
+    .refine((ids) => new Set(ids).size === ids.length, 'Example IDs must be unique'),
+})
+
+// 仅在生成时检查完整答案。忽略排版和块间空白，不改变选文校验或历史课程读取。
+function checkReferenceAnswer(
+  {
+    sections,
+    exercises,
+    teachingSummary,
+  }: {
+    sections: CourseSection[]
+    exercises: z.infer<typeof generatedExercisesSchema>
+    teachingSummary?: z.infer<typeof teachingSummarySchema>
+  },
+  context: z.RefinementCtx,
+) {
+  const { followUp, multipleChoice } = exercises
+  const answer = followUp.referenceAnswer
+  const compact = (value: string) => value.replace(/\s+/gu, '')
+  const visibleAnswer = compact(visibleRichText(answer))
+  const material = [
+    followUp.prompt,
+    ...multipleChoice.flatMap(({ prompt, options }) => [
+      prompt,
+      ...options.map(({ text }) => text),
+    ]),
+  ]
+  if (teachingSummary) {
+    material.push(
+      ...teachingSummary.concepts,
+      teachingSummary.progress,
+      teachingSummary.openProblem ?? '',
+    )
+  }
+  const containsAnswer = (text: string) =>
+    visibleAnswer.length > 0 && compact(text).includes(visibleAnswer)
+  // 同一小节的块能连续阅读。独立的题干、选项和摘要字段分别检查，避免拼出无关答案。
+  const copied =
+    sections.some((section) => {
+      const blocks = courseReadingBlocks(section)
+      return (
+        section.title.includes(answer) ||
+        blocks.some((block) =>
+          (block.type === 'code' ? block.code : block.text).includes(answer),
+        ) ||
+        containsAnswer(section.title + blocks.map(visibleBlockText).join(''))
+      )
+    }) || material.some((text) => text.includes(answer) || containsAnswer(visibleRichText(text)))
+  if (copied) {
+    context.addIssue({
+      code: 'custom',
+      path: ['exercises', 'followUp', 'referenceAnswer'],
+      message: 'Reference answer copied into lesson material',
+    })
+  }
+}
+
+export const continuousCoursePackageSchema = z
+  .strictObject({
+    sections: z.array(flexibleCourseSectionSchema).min(3).max(6),
+    teachingSummary: teachingSummarySchema,
+    exercises: generatedExercisesSchema,
+  })
+  .superRefine(checkPackageIds)
+  .superRefine(checkReferenceAnswer)
+  .superRefine(({ sections, teachingSummary }, context) => {
+    const codes = new Set<string>()
+    sections.forEach(({ blocks }, i) =>
+      blocks.forEach((block, j) => {
+        if (block.type !== 'code') return
+        if (codes.has(block.id))
+          context.addIssue({
+            code: 'custom',
+            path: ['sections', i, 'blocks', j, 'id'],
+            message: 'Duplicate code ID',
+          })
+        codes.add(block.id)
+      }),
+    )
+    teachingSummary.exampleBlockIds.forEach((id, index) => {
+      if (!codes.has(id))
+        context.addIssue({
+          code: 'custom',
+          path: ['teachingSummary', 'exampleBlockIds', index],
+          message: 'Unknown code ID',
+        })
+    })
+  })
 
 export const publicMultipleChoiceQuestionSchema = z
   .object({
@@ -193,7 +360,7 @@ export const courseGenerationSummarySchema = z
 export type CourseStatus = z.infer<typeof courseStatusSchema>
 export type CourseKnowledgeRole = z.infer<typeof courseKnowledgeRoleSchema>
 export type CourseKnowledgePoint = z.infer<typeof courseKnowledgePointSchema>
-export type CourseSection = z.infer<typeof courseSectionSchema>
+export type CourseSection = z.infer<typeof readableCourseSectionSchema>
 export type ExerciseSetBody = z.infer<typeof exerciseSetBodySchema>
 export type PublicExerciseSet = z.infer<typeof publicExerciseSetSchema>
 export type CourseLearningPackage = z.infer<typeof courseLearningPackageSchema>

@@ -1,7 +1,7 @@
 import {
   courseExerciseReportSchema,
   courseFollowUpEvaluationSchema,
-  courseSectionSchema,
+  courseContentSchema,
   exerciseSetBodySchema,
   multipleChoiceAnswerSchema,
   type CourseExerciseAnswers,
@@ -36,7 +36,7 @@ export const courseFollowUpVerificationRequestSchema = z
       .object({
         title: z.string().trim().min(1).max(160),
         description: z.string().trim().min(1).max(1_000),
-        sections: z.array(courseSectionSchema).min(3).max(6),
+        sections: courseContentSchema.shape.sections.min(3).max(6),
       })
       .strict(),
     // 点评沿用题干和评分要点，不把尚未解锁的参考答案发给模型。

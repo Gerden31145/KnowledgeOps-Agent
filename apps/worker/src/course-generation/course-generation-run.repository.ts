@@ -1,4 +1,6 @@
 import {
+  CONTINUOUS_COURSE_VERSIONS,
+  courseContextSnapshotSchema,
   courseGenerationRequestSchema,
   type CourseGenerationRequest,
   type CourseOutputDiagnostic,
@@ -69,6 +71,7 @@ export class CourseGenerationRunRepository {
         promptVersion: true,
         outputSchemaVersion: true,
         profileSnapshot: true,
+        contextSnapshot: true,
         course: {
           select: {
             status: true,
@@ -121,6 +124,12 @@ export class CourseGenerationRunRepository {
 
     let request: CourseGenerationRequest
     try {
+      const frozen =
+        run.promptVersion === CONTINUOUS_COURSE_VERSIONS.promptVersion
+          ? courseContextSnapshotSchema.parse(run.contextSnapshot)
+          : null
+      if (frozen && frozen.course.taskId !== run.course.task.id)
+        throw new Error('Course snapshot belongs to a different task')
       request = courseGenerationRequestSchema.parse({
         generationRunId: run.id,
         model: {
@@ -134,8 +143,9 @@ export class CourseGenerationRunRepository {
           promptVersion: run.promptVersion,
           outputSchemaVersion: run.outputSchemaVersion,
         },
-        goal: run.course.task.stage.plan.goal,
-        course: {
+        goal: frozen?.goal ?? run.course.task.stage.plan.goal,
+        ...(frozen ? { context: frozen.context } : {}),
+        course: frozen?.course ?? {
           taskId: run.course.task.id,
           title: run.course.task.title,
           description: run.course.task.description,

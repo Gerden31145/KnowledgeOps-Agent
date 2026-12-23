@@ -96,3 +96,30 @@ export const legacyCourseLearningPackage = {
     followUp: { id, knowledgePointIds, prompt, rubric },
   },
 }
+
+export const continuousCourse = {
+  sections: validCourseLearningPackage.sections.map(({ id, title, explanation }, index) => ({
+    id,
+    title,
+    blocks: [
+      { type: 'text' as const, text: explanation },
+      ...(index === 1
+        ? [
+            {
+              type: 'code' as const,
+              id: 'promise',
+              language: 'javascript' as const,
+              code: 'Promise.resolve().then(() => console.log("microtask"))',
+            },
+          ]
+        : []),
+    ],
+  })),
+  teachingSummary: {
+    concepts: ['微任务'],
+    progress: '点击后安排微任务，观察日志的顺序。',
+    openProblem: '什么时候能看到 DOM 更新？',
+    exampleBlockIds: ['promise'],
+  },
+  exercises: validCourseLearningPackage.exercises,
+}

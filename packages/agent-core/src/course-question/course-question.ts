@@ -1,4 +1,4 @@
-import { courseQuestionDepthSchema, courseSectionSchema } from '@knowledgeops/contracts'
+import { courseQuestionDepthSchema, readableCourseSectionSchema } from '@knowledgeops/contracts'
 import { z } from 'zod'
 
 import { unwrapModelCallResponse, type ModelUsage } from '../models/model-usage.js'
@@ -53,7 +53,7 @@ export const courseQuestionRequestSchema = z
         description: z.string().trim().min(1).max(1_000),
       })
       .strict(),
-    section: courseSectionSchema.nullable(),
+    section: readableCourseSectionSchema.nullable(),
     selectedText: z.string().trim().min(2).max(2_000).nullable(),
     question: z.string().trim().min(2).max(1_000),
     depth: courseQuestionDepthSchema,

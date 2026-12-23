@@ -3,17 +3,105 @@ import { describe, expect, it } from 'vitest'
 import {
   InvalidPlanGenerationOutputError,
   InvalidPlanGenerationRequestError,
+  SCENARIO_PLAN_VERSIONS,
   generatePlanCandidate,
   planGenerationOutputSchema,
   planGenerationRequestSchema,
   type PlanGenerationPort,
 } from '../src/index.js'
 import {
+  scenarioPlan,
   validPlanGenerationOutput,
   validPlanGenerationRequest,
 } from './fixtures/plan-generation.js'
 
 describe('plan generation domain contract', () => {
+  const request = {
+    ...validPlanGenerationRequest,
+    model: { ...validPlanGenerationRequest.model, ...SCENARIO_PLAN_VERSIONS },
+  }
+  it('rejects mismatched versions before calling the model and never falls back between shapes', async () => {
+    let calls = 0
+    const port = {
+      generate: async () => {
+        calls++
+        return validPlanGenerationOutput
+      },
+    }
+    await expect(
+      generatePlanCandidate(port, {
+        ...request,
+        model: { ...request.model, promptVersion: 'plan-generation-v3' },
+      }),
+    ).rejects.toBeInstanceOf(InvalidPlanGenerationRequestError)
+    expect(calls).toBe(0)
+    await expect(generatePlanCandidate(port, request)).rejects.toBeInstanceOf(
+      InvalidPlanGenerationOutputError,
+    )
+    await expect(
+      generatePlanCandidate({ generate: async () => scenarioPlan() }, validPlanGenerationRequest),
+    ).rejects.toBeInstanceOf(InvalidPlanGenerationOutputError)
+  })
+
+  it.each([
+    [
+      'unknown scenario',
+      (plan) => {
+        plan.stages[0]!.tasks[0]!.teaching.scenarioId = 'missing'
+      },
+    ],
+    [
+      'duplicate scenario',
+      (plan) => {
+        plan.scenarios.push(plan.scenarios[0]!)
+      },
+    ],
+    [
+      'unused scenario',
+      (plan) => {
+        plan.scenarios.push({ id: 'extra', description: 'extra' })
+      },
+    ],
+    [
+      'empty problem',
+      (plan) => {
+        plan.stages[0]!.tasks[0]!.teaching.problem = '  '
+      },
+    ],
+    [
+      'duplicate dependency',
+      (plan) => {
+        plan.stages[1]!.tasks[0]!.dependsOnTaskIds.push('event-loop')
+      },
+    ],
+    [
+      'missing dependency',
+      (plan) => {
+        plan.stages[0]!.tasks[0]!.dependsOnTaskIds.push('missing')
+      },
+    ],
+    [
+      'self dependency',
+      (plan) => {
+        plan.stages[0]!.tasks[0]!.dependsOnTaskIds.push('event-loop')
+      },
+    ],
+    [
+      'too few courses',
+      (plan) => {
+        plan.stages.pop()
+      },
+    ],
+  ] satisfies [string, (plan: ReturnType<typeof scenarioPlan>) => void][])(
+    'rejects %s in v4',
+    async (_, mutate) => {
+      const plan = scenarioPlan()
+      mutate(plan)
+      await expect(
+        generatePlanCandidate({ generate: async () => plan }, request),
+      ).rejects.toBeInstanceOf(InvalidPlanGenerationOutputError)
+    },
+  )
   it('rejects a course without knowledge points at the model port boundary', async () => {
     const incomplete = structuredClone(validPlanGenerationOutput)
     Object.assign(incomplete.stages[0]!.tasks[0]!, { knowledgePoints: [] })

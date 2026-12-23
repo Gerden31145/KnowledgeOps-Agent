@@ -22,6 +22,7 @@ import { CourseQuestionService } from './course-question.service.js'
           environment.COURSE_GENERATION_TIMEOUT_MS,
           () => new Date(),
           environment.PLAN_GENERATION_MODELS_JSON,
+          environment.CONTINUOUS_COURSES,
         ),
     },
     {

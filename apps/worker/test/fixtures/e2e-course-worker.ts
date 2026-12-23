@@ -1,11 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import {
+  type CourseGenerationRequest,
   LangChainCourseExerciseVerifier,
   LangChainCourseQuestionAnswering,
 } from '@knowledgeops/agent-core'
 import type { DatabaseClient } from '@knowledgeops/database'
 import { validPlanGenerationOutput } from '../../../../packages/agent-core/test/fixtures/plan-generation.js'
-import { validCourseLearningPackage } from '../../../../packages/agent-core/test/fixtures/course-generation.js'
+import {
+  continuousCourse,
+  validCourseLearningPackage,
+} from '../../../../packages/agent-core/test/fixtures/course-generation.js'
 import { PlanGenerationJobProcessor } from '../../src/plan-generation/plan-generation-job-processor.js'
 import { PlanGenerationRunRepository } from '../../src/plan-generation/plan-generation-run.repository.js'
 import { FinalizePlanGenerationRun } from '../../src/plan-generation/finalize-plan-generation-run.js'
@@ -28,7 +32,7 @@ import { Queue } from 'bullmq'
 export function createCoursePipelineWorker(database: DatabaseClient, redisUrl: string) {
   const prefix = `m7-course-${randomUUID()}`
   const common = { redisUrl, concurrency: 1, jobOptions: { attempts: 2, backoffDelayMs: 100 } }
-  let courseModelCalls = 0
+  const courseRequests: CourseGenerationRequest[] = []
   const state = { failNextPlan: false, failNextCourse: false }
   const plan = new BullMqPlanGenerationQueue({
     ...common,
@@ -53,13 +57,13 @@ export function createCoursePipelineWorker(database: DatabaseClient, redisUrl: s
     processor: new CourseGenerationJobProcessor(
       new CourseGenerationRunRepository(database),
       {
-        generate: async () => {
-          courseModelCalls += 1
+        generate: async (request) => {
+          courseRequests.push(request)
           if (state.failNextCourse) {
             state.failNextCourse = false
             return null
           }
-          return validCourseLearningPackage
+          return request.context ? continuousCourse : validCourseLearningPackage
         },
       },
       new FinalizeCourseGenerationRun(database),
@@ -110,8 +114,9 @@ export function createCoursePipelineWorker(database: DatabaseClient, redisUrl: s
   return {
     state,
     get courseModelCalls() {
-      return courseModelCalls
+      return courseRequests.length
     },
+    courseRequests,
     async start() {
       for (const queue of queues) queue.start()
       await Promise.all(queues.map((queue) => queue.waitUntilReady()))

@@ -3,17 +3,14 @@ import {
   courseQuestionRequestSchema,
   type CourseQuestionRequest,
 } from '@knowledgeops/agent-core'
-import { courseSectionSchema, type CourseQuestionStatus } from '@knowledgeops/contracts'
+import { courseContentSchema, type CourseQuestionStatus } from '@knowledgeops/contracts'
 import type { DatabaseClient } from '@knowledgeops/database'
-import { z } from 'zod'
 
 import {
   buildModelAccounting,
   readModelPricing,
   type ModelAccounting,
 } from '../model-accounting.js'
-
-const courseContentSchema = z.object({ sections: z.array(courseSectionSchema) }).strict()
 
 export interface ClaimedCourseQuestion {
   deadlineAt: Date

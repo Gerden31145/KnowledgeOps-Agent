@@ -1,4 +1,8 @@
-import { courseGenerationRequestSchema } from '@knowledgeops/agent-core'
+import {
+  CONTINUOUS_COURSE_VERSIONS,
+  courseContextSnapshotSchema,
+  courseGenerationRequestSchema,
+} from '@knowledgeops/agent-core'
 import {
   COURSE_GENERATION_OUTPUT_SCHEMA_VERSION,
   COURSE_GENERATION_PROMPT_VERSION,
@@ -15,6 +19,7 @@ import {
   InvalidPlanLifecycleStateError,
   TaskNotFoundError,
 } from '../plans/plan-lifecycle.errors.js'
+import { readCourseRoute } from './course-context.js'
 
 export async function requestCourseGenerationForTask(
   tx: Prisma.TransactionClient,
@@ -23,29 +28,42 @@ export async function requestCourseGenerationForTask(
   timeoutMs: number,
   retryOfRunId?: string,
   models: ApiEnvironment['PLAN_GENERATION_MODELS_JSON'] = [],
+  continuous = false,
 ): Promise<CourseGenerationAcceptedResponse> {
   const task = await tx.task.findUnique({
     where: { id: taskId },
     select: {
       id: true,
+      title: true,
+      description: true,
+      estimatedMinutes: true,
       type: true,
       state: true,
       course: {
         select: {
           id: true,
           status: true,
+          teachingPlan: true,
+          scenario: { select: { id: true, planId: true, description: true } },
           knowledge: {
             where: { role: 'TEACH' },
-            select: { knowledgePointId: true },
+            select: {
+              knowledgePointId: true,
+              knowledgePoint: {
+                select: { planId: true, key: true, title: true, description: true },
+              },
+            },
           },
         },
       },
       stage: {
         select: {
+          title: true,
           plan: {
             select: {
+              id: true,
               status: true,
-              goal: { select: { userId: true } },
+              goal: { select: { userId: true, title: true, currentLevel: true } },
               generationRun: {
                 select: {
                   modelCatalogId: true,
@@ -89,7 +107,14 @@ export async function requestCourseGenerationForTask(
       )
   }
 
-  const model = task.stage.plan.generationRun
+  const { plan } = task.stage
+  const { scenario, knowledge } = task.course
+  if (
+    (scenario && scenario.planId !== plan.id) ||
+    knowledge.some((item) => item.knowledgePoint.planId !== plan.id)
+  )
+    throw new InvalidPlanLifecycleStateError('Course materials must belong to the current plan')
+  const model = plan.generationRun
   if (!model) throw new InvalidPlanLifecycleStateError('The plan has no frozen model configuration')
   const pricing = readPlanGenerationModelPricing(models, model.modelCatalogId)
   const masteries = await tx.knowledgeMastery.findMany({
@@ -116,6 +141,35 @@ export async function requestCourseGenerationForTask(
       misconceptionTags: mastery.misconceptionTags,
     })),
   )
+  // Only new runs read the feature flag. Workers use the versions persisted below.
+  const generationInput = continuous
+    ? {
+        ...CONTINUOUS_COURSE_VERSIONS,
+        contextSnapshot: courseContextSnapshotSchema.parse({
+          goal: { title: plan.goal.title, currentLevel: plan.goal.currentLevel },
+          course: {
+            taskId,
+            title: task.title,
+            description: task.description,
+            estimatedMinutes: task.estimatedMinutes,
+            knowledgePoints: knowledge.map(({ knowledgePoint: point }) => ({
+              id: point.key,
+              title: point.title,
+              description: point.description,
+            })),
+          },
+          context: {
+            stage: task.stage.title,
+            scenario: scenario?.description ?? null,
+            teachingPlan: task.course.teachingPlan,
+            ...(await readCourseRoute(tx, plan.id, taskId, scenario?.id ?? null)),
+          },
+        }),
+      }
+    : {
+        promptVersion: COURSE_GENERATION_PROMPT_VERSION,
+        outputSchemaVersion: COURSE_GENERATION_OUTPUT_SCHEMA_VERSION,
+      }
   const generationRunId = randomUUID()
   await tx.courseGenerationRun.create({
     data: {
@@ -126,8 +180,7 @@ export async function requestCourseGenerationForTask(
       modelName: model.modelName,
       modelReasoningEffort: model.modelReasoningEffort,
       ...(pricing ? { pricingSnapshot: pricing } : {}),
-      promptVersion: COURSE_GENERATION_PROMPT_VERSION,
-      outputSchemaVersion: COURSE_GENERATION_OUTPUT_SCHEMA_VERSION,
+      ...generationInput,
       profileSnapshot,
       deadlineAt: new Date(now.getTime() + timeoutMs),
       queuedAt: now,
@@ -158,6 +211,7 @@ export class CourseGenerationRepository {
     private readonly timeoutMs: number,
     private readonly clock: () => Date = () => new Date(),
     private readonly models: ApiEnvironment['PLAN_GENERATION_MODELS_JSON'] = [],
+    private readonly continuous = false,
   ) {}
 
   async request(
@@ -179,6 +233,7 @@ export class CourseGenerationRepository {
         this.timeoutMs,
         retryOfRunId,
         this.models,
+        this.continuous,
       )
     })
   }

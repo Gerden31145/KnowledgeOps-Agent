@@ -22,6 +22,10 @@ export const PLAN_GENERATION_LIMITS = {
 
 export const PLAN_GENERATION_PROMPT_VERSION = 'plan-generation-v3'
 export const PLAN_GENERATION_OUTPUT_SCHEMA_VERSION = 'plan-generation-output-v3'
+export const SCENARIO_PLAN_VERSIONS = {
+  promptVersion: 'plan-generation-v4',
+  outputSchemaVersion: 'plan-generation-output-v4',
+} as const
 
 const taskReferenceIdSchema = z
   .string()
@@ -208,8 +212,85 @@ export const planGenerationOutputSchema = planGenerationOutputShapeSchema.superR
   },
 )
 
+const scenarioId = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/)
+const outlineText = z.string().trim().min(1).max(240)
+export const teachingPlanSchema = z.strictObject({
+  startingPoint: outlineText,
+  problem: outlineText,
+  expectedResult: outlineText,
+  handoff: outlineText.nullable(),
+})
+const scenarioTaskSchema = generatedTaskSchema.safeExtend({
+  teaching: teachingPlanSchema.extend({ scenarioId: scenarioId.nullable() }),
+})
+
+// safeExtend preserves the existing plan, dependency and knowledge point checks.
+const scenarioStageSchema = generatedStageSchema.extend({
+  tasks: z.array(scenarioTaskSchema).min(1).max(PLAN_GENERATION_LIMITS.tasks.max),
+})
+export const scenarioPlanOutputSchema = planGenerationOutputSchema
+  .safeExtend({
+    scenarios: z
+      .array(z.strictObject({ id: scenarioId, description: outlineText }))
+      .max(PLAN_GENERATION_LIMITS.tasks.max),
+    stages: z
+      .array(scenarioStageSchema)
+      .min(PLAN_GENERATION_LIMITS.stages.min)
+      .max(PLAN_GENERATION_LIMITS.stages.max),
+  })
+  .superRefine(({ scenarios, stages }, context) => {
+    const declared = new Set(scenarios.map(({ id }) => id))
+    if (declared.size !== scenarios.length) {
+      context.addIssue({ code: 'custom', path: ['scenarios'], message: 'Duplicate scenario ID' })
+    }
+    const used = new Set<string>()
+    stages.forEach((stage, i) => {
+      stage.tasks.forEach(({ teaching, dependsOnTaskIds }, j) => {
+        const path = ['stages', i, 'tasks', j]
+        if (new Set(dependsOnTaskIds).size !== dependsOnTaskIds.length) {
+          context.addIssue({
+            code: 'custom',
+            path: [...path, 'dependsOnTaskIds'],
+            message: 'Duplicate dependency',
+          })
+        }
+        if (teaching.scenarioId === null) return
+        if (!declared.has(teaching.scenarioId)) {
+          context.addIssue({
+            code: 'custom',
+            path: [...path, 'teaching', 'scenarioId'],
+            message: 'Unknown scenario ID',
+          })
+        }
+        used.add(teaching.scenarioId)
+      })
+    })
+    scenarios.forEach(({ id }, i) => {
+      if (!used.has(id)) {
+        context.addIssue({ code: 'custom', path: ['scenarios', i], message: 'Unused scenario' })
+      }
+    })
+  })
+
 export type PlanGenerationRequest = z.infer<typeof planGenerationRequestSchema>
-export type PlanGenerationOutput = z.infer<typeof planGenerationOutputSchema>
+export type PlanGenerationOutput =
+  z.infer<typeof planGenerationOutputSchema> | z.infer<typeof scenarioPlanOutputSchema>
+
+export function planSchemaFor(
+  model: Pick<PlanGenerationRequest['model'], 'promptVersion' | 'outputSchemaVersion'>,
+) {
+  if (
+    model.promptVersion === SCENARIO_PLAN_VERSIONS.promptVersion &&
+    model.outputSchemaVersion === SCENARIO_PLAN_VERSIONS.outputSchemaVersion
+  )
+    return scenarioPlanOutputSchema
+  if (
+    model.promptVersion === PLAN_GENERATION_PROMPT_VERSION &&
+    model.outputSchemaVersion === PLAN_GENERATION_OUTPUT_SCHEMA_VERSION
+  )
+    return planGenerationOutputSchema
+  return null
+}
 
 export interface PlanGenerationOptions {
   signal?: AbortSignal
@@ -223,7 +304,7 @@ export interface PlanGenerationPort {
 export class InvalidPlanGenerationRequestError extends Error {
   override readonly name = 'InvalidPlanGenerationRequestError'
 
-  constructor(cause: z.ZodError) {
+  constructor(cause?: z.ZodError) {
     super('Plan generation request does not satisfy the model port contract', { cause })
   }
 }
@@ -247,9 +328,11 @@ export async function generatePlanCandidate(
     throw new InvalidPlanGenerationRequestError(parsedRequest.error)
   }
 
+  const schema = planSchemaFor(parsedRequest.data.model)
+  if (!schema) throw new InvalidPlanGenerationRequestError()
   const response = unwrapModelCallResponse(await port.generate(parsedRequest.data, options))
   options?.onUsage?.(response.usage)
-  const parsedCandidate = planGenerationOutputSchema.safeParse(response.candidate)
+  const parsedCandidate = schema.safeParse(response.candidate)
 
   if (!parsedCandidate.success) {
     throw new InvalidPlanGenerationOutputError(parsedCandidate.error)

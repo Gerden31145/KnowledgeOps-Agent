@@ -9,7 +9,10 @@ import {
 } from '../src/plan-generation/finalize-plan-generation-run.js'
 import { PlanGenerationJobProcessor } from '../src/plan-generation/plan-generation-job-processor.js'
 import { PlanGenerationRunRepository } from '../src/plan-generation/plan-generation-run.repository.js'
-import { validPlanGenerationOutput } from '../../../packages/agent-core/test/fixtures/plan-generation.js'
+import {
+  validPlanGenerationOutput,
+  validPlanGenerationRequest,
+} from '../../../packages/agent-core/test/fixtures/plan-generation.js'
 
 const databaseUrl = process.env.DATABASE_URL
 
@@ -41,8 +44,8 @@ async function createQueuedRun(options: { deadlineAt: Date; queuedAt: Date }) {
               modelCatalogId: 'openai-primary',
               modelProvider: 'openai',
               modelName: 'test-model',
-              promptVersion: 'plan-generation-v1',
-              outputSchemaVersion: 'plan-generation-output-v1',
+              promptVersion: validPlanGenerationRequest.model.promptVersion,
+              outputSchemaVersion: validPlanGenerationRequest.model.outputSchemaVersion,
               queuedAt: options.queuedAt,
               deadlineAt: options.deadlineAt,
             },

@@ -1,5 +1,6 @@
 import {
   buildCourseExerciseReport,
+  CONTINUOUS_COURSE_VERSIONS,
   CourseQuestionModelError,
   type CourseQuestionRequest,
 } from '@knowledgeops/agent-core'
@@ -8,6 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import {
+  continuousCourse,
   legacyCourseLearningPackage,
   validCourseLearningPackage,
 } from '../../../packages/agent-core/test/fixtures/course-generation.js'
@@ -34,7 +36,8 @@ const CURRENT_MODELS = [
 ]
 
 async function createReadyCourse(
-  learningPackage: typeof legacyCourseLearningPackage = validCourseLearningPackage,
+  learningPackage:
+    typeof legacyCourseLearningPackage | typeof continuousCourse = validCourseLearningPackage,
 ) {
   const userId = randomUUID()
   const goalId = randomUUID()
@@ -118,8 +121,12 @@ async function createReadyCourse(
         inputMicrounitsPerMillionTokens: 8_000_000,
         outputMicrounitsPerMillionTokens: 16_000_000,
       },
-      promptVersion: 'course-generation-v1',
-      outputSchemaVersion: 'course-generation-output-v1',
+      ...('teachingSummary' in learningPackage
+        ? CONTINUOUS_COURSE_VERSIONS
+        : {
+            promptVersion: 'course-generation-v1',
+            outputSchemaVersion: 'course-generation-output-v1',
+          }),
       deadlineAt: now,
       finishedAt: now,
     },
@@ -130,6 +137,9 @@ async function createReadyCourse(
       generationRun: { connect: { id: courseRunId } },
       version: 1,
       content: { sections: learningPackage.sections },
+      ...('teachingSummary' in learningPackage
+        ? { teachingSummary: learningPackage.teachingSummary }
+        : {}),
       exerciseSet: { create: { body: learningPackage.exercises } },
     },
   })
@@ -140,7 +150,7 @@ function input(requestId = randomUUID()) {
   return {
     requestId,
     sectionId: validCourseLearningPackage.sections[0]!.id,
-    selectedText: validCourseLearningPackage.sections[0]!.explanation.slice(0, 80),
+    selectedText: validCourseLearningPackage.sections[0]!.explanation.replaceAll('`', ''),
     question: '为什么不会阻塞下一次渲染？',
     depth: 'CONTEXTUAL' as const,
   }
@@ -254,6 +264,46 @@ describe('M7 queued course question execution', () => {
       expect(JSON.stringify(contexts[0])).not.toContain('correctOptionId')
       expect(JSON.stringify(contexts[0])).not.toContain('rubric')
       expect(JSON.stringify(contexts[0])).not.toContain('exercises')
+    } finally {
+      await cleanup(userId)
+    }
+  })
+
+  it('passes the selected v5 section to Q&A and the full lesson to follow-up grading', async () => {
+    const { userId, taskId } = await createReadyCourse(continuousCourse)
+    try {
+      const section = continuousCourse.sections[1]!
+      const selectedText = 'Promise.resolve()'
+      const saved = await new CourseQuestionService(database).ask(userId, taskId, {
+        ...input(),
+        sectionId: section.id,
+        selectedText,
+      })
+      const answer = vi.fn<(request: CourseQuestionRequest) => Promise<unknown>>()
+      answer.mockResolvedValue({ answer: '微任务。' })
+      await expect(processor(answer).process({ questionId: saved.id })).resolves.toMatchObject({
+        status: 'SUCCEEDED',
+      })
+      const request = answer.mock.calls[0]![0]
+      expect(request.section).toEqual(section)
+      expect(request.selectedText).toBe(selectedText)
+      expect(JSON.stringify(request)).not.toMatch(
+        /exercises|referenceAnswer|teachingSummary|rubric/,
+      )
+
+      const submitted = await new CourseExerciseService(database).submit(
+        userId,
+        taskId,
+        exerciseInput(),
+      )
+      const claimed = await new CourseExerciseExecutionRepository(database).claimForExecution(
+        submitted.id,
+        new Date(),
+        60_000,
+      )
+      if (claimed.status !== 'CLAIMED') throw new Error('Expected a claimed submission')
+      expect(claimed.submission.request?.course.sections).toEqual(continuousCourse.sections)
+      expect(claimed.submission.request?.question).not.toHaveProperty('referenceAnswer')
     } finally {
       await cleanup(userId)
     }

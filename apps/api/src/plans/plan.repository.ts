@@ -1,7 +1,7 @@
 import {
   CURRENT_TASK_STATES,
   contentMinimumConfigSchema,
-  courseSectionSchema,
+  courseContentSchema,
   toPublicExerciseSet,
   planCollectionResponseSchema,
   planDetailResponseSchema,
@@ -22,7 +22,6 @@ import type {
   TaskState,
   TaskType,
 } from '@knowledgeops/database'
-import { z } from 'zod'
 
 export interface PlanGraphTask {
   id: string
@@ -570,9 +569,7 @@ function summarizeCourse(
 ) {
   if (!course) return null
   const latest = course.generationRuns[0]
-  const content = z
-    .object({ sections: z.array(courseSectionSchema) })
-    .safeParse(course.versions?.[0]?.content)
+  const content = courseContentSchema.safeParse(course.versions?.[0]?.content)
   const exercises = (() => {
     try {
       return toPublicExerciseSet(course.versions?.[0]?.exerciseSet?.body)
