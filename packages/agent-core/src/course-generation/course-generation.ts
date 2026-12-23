@@ -137,6 +137,7 @@ export const courseGenerationRequestSchema = baseRequestSchema
 
 export interface CourseGenerationOptions {
   signal?: AbortSignal
+  maxOutputTokens?: number
   onUsage?: (usage: ModelUsage | null) => void
 }
 

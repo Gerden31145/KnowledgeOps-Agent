@@ -136,6 +136,9 @@ export class LangChainCourseGenerator implements CourseGenerationPort {
     const chatModel = this.createChatModel({
       apiKey,
       modelName: request.model.modelName,
+      ...(options?.maxOutputTokens !== undefined
+        ? { maxOutputTokens: options.maxOutputTokens }
+        : {}),
       ...(request.model.reasoningEffort ? { reasoningEffort: request.model.reasoningEffort } : {}),
       ...(this.configuration.baseUrl ? { baseUrl: this.configuration.baseUrl } : {}),
     })

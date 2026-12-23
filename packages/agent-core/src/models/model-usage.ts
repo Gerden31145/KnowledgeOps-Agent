@@ -1,3 +1,4 @@
+import type { ModelPricing } from '@knowledgeops/contracts'
 import { z } from 'zod'
 
 const tokenCountSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
@@ -12,6 +13,18 @@ export const modelUsageSchema = z
   .refine((usage) => usage.totalTokens === usage.inputTokens + usage.outputTokens)
 
 export type ModelUsage = z.infer<typeof modelUsageSchema>
+
+// Each call rounds up once. A Run sums those estimates, not the unrounded token totals.
+export function estimateModelCost(
+  usage: Pick<ModelUsage, 'inputTokens' | 'outputTokens'>,
+  pricing: ModelPricing,
+): number | null {
+  const numerator =
+    BigInt(usage.inputTokens) * BigInt(pricing.inputMicrounitsPerMillionTokens) +
+    BigInt(usage.outputTokens) * BigInt(pricing.outputMicrounitsPerMillionTokens)
+  const cost = (numerator + 999_999n) / 1_000_000n
+  return cost <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(cost) : null
+}
 
 export interface ModelCallResponse<T> {
   candidate: T

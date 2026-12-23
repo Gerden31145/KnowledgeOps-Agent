@@ -2,6 +2,9 @@ import {
   CONTINUOUS_COURSE_VERSIONS,
   courseContextSnapshotSchema,
   courseGenerationRequestSchema,
+  courseBudgetSchema,
+  singleCourseBudget,
+  type CourseBudget,
   type CourseGenerationRequest,
   type CourseOutputDiagnostic,
 } from '@knowledgeops/agent-core'
@@ -12,14 +15,22 @@ import {
 import { Prisma, type DatabaseClient } from '@knowledgeops/database'
 import { captureNodeException } from '@knowledgeops/observability'
 import { Logger } from '@nestjs/common'
+import { z } from 'zod'
 
 import {
   buildModelAccounting,
   readModelPricing,
   type ModelAccounting,
 } from '../model-accounting.js'
+import { closeInterruptedCall, type CourseAccounting } from './course-call-ledger.js'
+
+const queuedAccounting = z.strictObject({
+  budget: courseBudgetSchema,
+  attempts: z.tuple([]),
+})
 
 export interface ClaimedCourseGenerationRun {
+  budget: CourseBudget
   deadlineAt: Date
   expectedVersion: number
   generationRunId: string
@@ -68,6 +79,7 @@ export class CourseGenerationRunRepository {
         modelName: true,
         modelReasoningEffort: true,
         pricingSnapshot: true,
+        modelAccounting: true,
         promptVersion: true,
         outputSchemaVersion: true,
         profileSnapshot: true,
@@ -122,8 +134,22 @@ export class CourseGenerationRunRepository {
       return { status: 'TIMED_OUT' }
     }
 
+    // A redelivery cannot tell a slow request from an interrupted one. Only
+    // timeout recovery may end that Run. A retry must have its own Run ID.
+    if (run.status !== 'QUEUED')
+      return { status: 'SKIPPED', reason: 'CONCURRENT_EXECUTION', runStatus: run.status }
+
     let request: CourseGenerationRequest
+    let budget: CourseBudget
     try {
+      const pricing = readModelPricing(run.pricingSnapshot)
+      budget =
+        run.modelAccounting === null
+          ? singleCourseBudget(pricing ?? undefined)
+          : queuedAccounting.parse(run.modelAccounting).budget
+      // Until Q03 can review before publishing, never accept a reviewed Run
+      // on a worker that would publish just its draft.
+      if (budget.maxCalls !== 1) throw new Error('Unsupported course workflow')
       const frozen =
         run.promptVersion === CONTINUOUS_COURSE_VERSIONS.promptVersion
           ? courseContextSnapshotSchema.parse(run.contextSnapshot)
@@ -137,9 +163,7 @@ export class CourseGenerationRunRepository {
           provider: run.modelProvider,
           modelName: run.modelName,
           ...(run.modelReasoningEffort ? { reasoningEffort: run.modelReasoningEffort } : {}),
-          ...(readModelPricing(run.pricingSnapshot)
-            ? { pricing: readModelPricing(run.pricingSnapshot)! }
-            : {}),
+          ...(pricing ? { pricing } : {}),
           promptVersion: run.promptVersion,
           outputSchemaVersion: run.outputSchemaVersion,
         },
@@ -182,7 +206,7 @@ export class CourseGenerationRunRepository {
     const claimed = await this.database.courseGenerationRun.updateMany({
       where: {
         id: run.id,
-        status: run.status,
+        status: 'QUEUED',
         version: run.version,
         deadlineAt: { gt: now },
       },
@@ -212,6 +236,7 @@ export class CourseGenerationRunRepository {
     return {
       status: 'CLAIMED',
       run: {
+        budget,
         deadlineAt: run.deadlineAt,
         expectedVersion: run.version + 1,
         generationRunId: run.id,
@@ -220,13 +245,32 @@ export class CourseGenerationRunRepository {
     }
   }
 
+  async saveAccounting(run: ClaimedCourseGenerationRun, accounting: CourseAccounting) {
+    const reserving = accounting.attempts.at(-1)?.finishedAt === null
+    const result = await this.database.courseGenerationRun.updateMany({
+      where: {
+        id: run.generationRunId,
+        version: run.expectedVersion,
+        status: 'RUNNING',
+        ...(reserving
+          ? {
+              deadlineAt: { gt: new Date() },
+              course: { task: { stage: { plan: { status: 'ACTIVE' as const } } } },
+            }
+          : {}),
+      },
+      data: { modelAccounting: accounting },
+    })
+    if (result.count !== 1) throw new Error('Course generation no longer owns this run')
+  }
+
   async recordFailure(
     generationRunId: string,
     expectedVersion: number,
     failure: CourseGenerationRunFailure,
     finishedAt: Date,
     allowQueued = false,
-    accounting: ModelAccounting = buildModelAccounting(null, null),
+    accounting?: ModelAccounting,
   ): Promise<{ status: 'RECORDED' | 'SKIPPED'; runStatus: PlanGenerationRunState }> {
     const result = await this.database.$transaction(async (tx) => {
       const updated = await tx.courseGenerationRun.updateMany({
@@ -242,16 +286,25 @@ export class CourseGenerationRunRepository {
           finishedAt,
           version: { increment: 1 },
           appVersion: this.appVersion,
-          modelAccounting: accounting,
+          ...(accounting ? { modelAccounting: accounting } : {}),
         },
       })
       if (updated.count === 1) {
-        const { modelName } = await tx.courseGenerationRun.update({
+        const { modelName, modelAccounting } = await tx.courseGenerationRun.update({
           where: { id: generationRunId },
           data: { course: { update: { status: 'FAILED' } } },
-          select: { modelName: true },
+          select: { modelName: true, modelAccounting: true },
         })
-        return { status: 'RECORDED' as const, runStatus: failure.status, modelName }
+        const interrupted =
+          !accounting && failure.status === 'TIMED_OUT'
+            ? closeInterruptedCall(modelAccounting, finishedAt)
+            : undefined
+        if (interrupted)
+          await tx.courseGenerationRun.update({
+            where: { id: generationRunId },
+            data: { modelAccounting: interrupted },
+          })
+        return { status: 'RECORDED' as const, runStatus: failure.status, modelName, interrupted }
       }
       const current = await tx.courseGenerationRun.findUnique({
         where: { id: generationRunId },
@@ -264,7 +317,12 @@ export class CourseGenerationRunRepository {
     })
     // Only the writer that committed this terminal transition reports it, including timeout sweeps.
     if (result.status === 'RECORDED') {
-      this.reportFailure(generationRunId, failure, result.modelName, accounting)
+      this.reportFailure(
+        generationRunId,
+        failure,
+        result.modelName,
+        accounting ?? result.interrupted ?? buildModelAccounting(null, null),
+      )
     }
     return { status: result.status, runStatus: result.runStatus }
   }

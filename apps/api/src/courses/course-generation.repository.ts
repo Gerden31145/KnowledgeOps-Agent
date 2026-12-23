@@ -2,6 +2,7 @@ import {
   CONTINUOUS_COURSE_VERSIONS,
   courseContextSnapshotSchema,
   courseGenerationRequestSchema,
+  singleCourseBudget,
 } from '@knowledgeops/agent-core'
 import {
   COURSE_GENERATION_OUTPUT_SCHEMA_VERSION,
@@ -180,6 +181,7 @@ export async function requestCourseGenerationForTask(
       modelName: model.modelName,
       modelReasoningEffort: model.modelReasoningEffort,
       ...(pricing ? { pricingSnapshot: pricing } : {}),
+      modelAccounting: { budget: singleCourseBudget(pricing), attempts: [] },
       ...generationInput,
       profileSnapshot,
       deadlineAt: new Date(now.getTime() + timeoutMs),

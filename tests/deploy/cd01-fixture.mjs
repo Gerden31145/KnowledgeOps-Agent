@@ -164,6 +164,18 @@ try {
     } while (Date.now() < until)
     assert.equal(run.status, 'SUCCEEDED', run.errorCode ?? run.status)
     assert.equal(run.course.status, 'READY')
+    // The fixture deliberately enqueues a pre-Q01 Run with no budget or pricing.
+    assert.equal(run.modelAccounting.budget.maxCalls, 1)
+    assert.equal(run.modelAccounting.attempts.length, 1)
+    const [draft] = run.modelAccounting.attempts
+    assert.equal(draft.sequence, 1)
+    assert.equal(draft.node, 'DRAFT')
+    assert.equal(draft.errorCode, null)
+    assert.ok(draft.finishedAt && draft.durationMs >= 0)
+    assert.equal(draft.usage.totalTokens, 300)
+    assert.deepEqual(run.modelAccounting.usage, draft.usage)
+    assert.equal(run.modelAccounting.costMicrounits, null)
+    assert.equal(run.modelAccounting.usageComplete, false)
     assert.equal(run.courseVersion.content.sections.length, 3)
     assert.equal(run.courseVersion.teachingSummary.progress, 'Packaged the application.')
     assert.deepEqual(run.courseVersion.teachingSummary.exampleBlockIds, ['build', 'run'])

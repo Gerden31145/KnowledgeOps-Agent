@@ -8,6 +8,8 @@ import { createDatabaseClient } from '@knowledgeops/database'
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
+import { readFirstCohortSql } from '../../../scripts/first-cohort/report.js'
+import { CourseCallLedger } from '../src/course-generation/course-call-ledger.js'
 import { PlanLifecycleRepository } from '../../api/src/plans/plan-lifecycle.repository.js'
 import { PlanRepository } from '../../api/src/plans/plan.repository.js'
 import { CourseGenerationRepository } from '../../api/src/courses/course-generation.repository.js'
@@ -121,6 +123,23 @@ function courseProcessor(generate: (request: CourseGenerationRequest) => Promise
     { generate },
     new FinalizeCourseGenerationRun(database),
   )
+}
+
+async function readCourseUsage(userId: string) {
+  const rows = await database.$queryRawUnsafe<
+    {
+      operation: string
+      runCount: bigint
+      successCount: bigint
+      failureCount: bigint
+      totalTokens: unknown
+      knownCostMicrounits: unknown
+      incompleteUsageCount: bigint
+    }[]
+  >(readFirstCohortSql('model_usage_daily'), [userId], null, null)
+  const courseRows = rows.filter((row) => row.operation === 'COURSE_GENERATION')
+  expect(courseRows).toHaveLength(1)
+  return courseRows[0]!
 }
 
 describe('M7 course learning package persistence', () => {
@@ -247,11 +266,7 @@ describe('M7 course learning package persistence', () => {
         where: { userId },
         data: { level: 'MASTERED', score: 100 },
       })
-      const claimed = await new CourseGenerationRunRepository(database).claimForExecution(
-        generationRunId,
-        new Date(),
-      )
-      expect(claimed).toMatchObject({ status: 'CLAIMED', run: { request: snapshot } })
+      // Let process own the only claim. Check the exact request at the model boundary.
       const generate = vi
         .fn<(request: CourseGenerationRequest) => Promise<unknown>>()
         .mockResolvedValue(continuousCourse)
@@ -583,6 +598,208 @@ describe('M7 course learning package persistence', () => {
     },
   )
 
+  it('Q01 prevents another model call while the first worker owns the Run', async () => {
+    const { plan, userId } = await createCoursePlan()
+    try {
+      const lifecycle = new PlanLifecycleRepository(
+        database,
+        undefined,
+        180_000,
+        'test',
+        CURRENT_MODELS,
+      )
+      const { readyTaskIds } = await lifecycle.confirmPlan(plan.id, userId)
+      const { generationRunId } = await continuousRequests.request(readyTaskIds[0]!, userId)
+      const read = () =>
+        database.courseGenerationRun.findUniqueOrThrow({ where: { id: generationRunId } })
+      expect((await read()).modelAccounting).toMatchObject({
+        budget: { maxCalls: 1 },
+        attempts: [],
+      })
+      const duplicate = vi.fn(async () => validCourseLearningPackage)
+      const first = courseProcessor(async () => {
+        expect((await read()).modelAccounting).toMatchObject({
+          attempts: [{ node: 'DRAFT', sequence: 1, finishedAt: null, usage: null }],
+        })
+        expect(await courseProcessor(duplicate).process({ generationRunId })).toMatchObject({
+          status: 'SKIPPED',
+          reason: 'CONCURRENT_EXECUTION',
+        })
+        return {
+          candidate: validCourseLearningPackage,
+          usage: { inputTokens: 5, outputTokens: 3, totalTokens: 8 },
+        }
+      })
+      expect((await first.process({ generationRunId })).status).toBe('SUCCEEDED')
+      expect(duplicate).not.toHaveBeenCalled()
+      expect((await read()).modelAccounting).toMatchObject({
+        usageComplete: true,
+        costMicrounits: 22,
+        pricing: CURRENT_MODELS[0]!.pricing,
+        attempts: [
+          { node: 'DRAFT', errorCode: null, costMicrounits: 22, durationMs: expect.any(Number) },
+        ],
+      })
+    } finally {
+      await database.user.delete({ where: { id: userId } })
+    }
+  })
+
+  it('Q01 publishes a valid over-budget course once and reports its full usage in M10', async () => {
+    const { plan, userId } = await createCoursePlan()
+    try {
+      const lifecycle = new PlanLifecycleRepository(
+        database,
+        undefined,
+        180_000,
+        'test',
+        CURRENT_MODELS,
+      )
+      const { readyTaskIds } = await lifecycle.confirmPlan(plan.id, userId)
+      const { generationRunId } = await continuousRequests.request(readyTaskIds[0]!, userId)
+      const usage = { inputTokens: 16_616, outputTokens: 16_384, totalTokens: 33_000 }
+      const generate = vi.fn(async () => ({ candidate: validCourseLearningPackage, usage }))
+      const worker = courseProcessor(generate)
+      expect(await worker.process({ generationRunId })).toMatchObject({ status: 'SUCCEEDED' })
+      expect(await worker.process({ generationRunId })).toMatchObject({
+        status: 'SKIPPED',
+        reason: 'TERMINAL',
+      })
+      expect(generate).toHaveBeenCalledOnce()
+      const saved = await database.courseGenerationRun.findUniqueOrThrow({
+        where: { id: generationRunId },
+        include: { course: { include: { versions: true } } },
+      })
+      expect(saved.course.status).toBe('READY')
+      expect(saved.course.versions).toHaveLength(1)
+      expect(saved.modelAccounting).toMatchObject({
+        budget: { maxTotalTokens: 32_768, maxCostMicrounits: 98_304 },
+        usage,
+        costMicrounits: 98_768,
+        usageComplete: true,
+        warnings: ['MODEL_BUDGET_EXCEEDED'],
+        attempts: [{ node: 'DRAFT', errorCode: null, budgetOverruns: ['TOTAL_TOKENS', 'COST'] }],
+      })
+      const report = await readCourseUsage(userId)
+      expect(report).toMatchObject({ runCount: 1n, successCount: 1n, incompleteUsageCount: 0n })
+      expect(Number(report.totalTokens)).toBe(33_000)
+      expect(Number(report.knownCostMicrounits)).toBe(98_768)
+    } finally {
+      await database.user.delete({ where: { id: userId } })
+    }
+  })
+
+  it('Q01 rejects a damaged budget without contacting the model', async () => {
+    const { plan, userId } = await createCoursePlan()
+    try {
+      const { readyTaskIds } = await continuousPlans.confirmPlan(plan.id, userId)
+      const { generationRunId } = await continuousRequests.request(readyTaskIds[0]!, userId)
+      await database.courseGenerationRun.update({
+        where: { id: generationRunId },
+        data: { modelAccounting: { budget: { maxCalls: 99 }, attempts: [] } },
+      })
+      const generate = vi.fn()
+      expect(await courseProcessor(generate).process({ generationRunId })).toMatchObject({
+        status: 'FAILED',
+      })
+      expect(generate).not.toHaveBeenCalled()
+    } finally {
+      await database.user.delete({ where: { id: userId } })
+    }
+  })
+
+  it.each(['failure', 'interruption'] as const)(
+    'Q01 counts a multi-call Run only once in M10 after %s',
+    async (mode) => {
+      const { plan, userId } = await createCoursePlan()
+      try {
+        const lifecycle = new PlanLifecycleRepository(
+          database,
+          undefined,
+          180_000,
+          'test',
+          CURRENT_MODELS,
+        )
+        const { readyTaskIds } = await lifecycle.confirmPlan(plan.id, userId)
+        const { generationRunId } = await continuousRequests.request(readyTaskIds[0]!, userId)
+        const repo = new CourseGenerationRunRepository(database)
+        const claim = await repo.claimForExecution(generationRunId, new Date())
+        if (claim.status !== 'CLAIMED') throw new Error('Expected one claim')
+        const { run } = claim
+        // Exercise the future second step with local callbacks only. Production still runs DRAFT once.
+        const ledger = new CourseCallLedger(
+          {
+            ...run.budget,
+            maxCalls: 2,
+            reviewReserve: { tokens: 500, costMicrounits: 5000, timeMs: 1000 },
+          },
+          run.request.model.pricing!,
+          run.deadlineAt,
+          (snapshot) => repo.saveAccounting(run, snapshot),
+        )
+        await ledger.call('DRAFT', async ({ onUsage }) => {
+          onUsage({ inputTokens: 200, outputTokens: 100, totalTokens: 300 })
+        })
+        const review = ledger.call('REVIEW', async ({ onUsage }) => {
+          if (mode === 'interruption') {
+            // The sweeper sees the reservation before this late reply. It must keep the draft cost.
+            await database.courseGenerationRun.update({
+              where: { id: generationRunId },
+              data: { deadlineAt: new Date(Date.now() - 1) },
+            })
+            expect(await repo.timeoutExpired(10, new Date())).toContain(generationRunId)
+            onUsage({ inputTokens: 999, outputTokens: 1, totalTokens: 1000 })
+            return
+          }
+          onUsage({ inputTokens: 100, outputTokens: 50, totalTokens: 150 })
+          throw new Error('private review body')
+        })
+        if (mode === 'failure') {
+          await expect(review).rejects.toThrow('private review body')
+          await repo.recordFailure(
+            generationRunId,
+            run.expectedVersion,
+            { status: 'FAILED', code: 'INTERNAL_ERROR', message: 'Synthetic failure' },
+            new Date(),
+            false,
+            ledger.snapshot(),
+          )
+        } else {
+          await expect(review).rejects.toThrow('no longer owns')
+        }
+        const saved = await database.courseGenerationRun.findUniqueOrThrow({
+          where: { id: generationRunId },
+        })
+        const interrupted = mode === 'interruption'
+        expect(saved.status).toBe(interrupted ? 'TIMED_OUT' : 'FAILED')
+        expect(saved.modelAccounting).toMatchObject({
+          attempts: [
+            { sequence: 1, node: 'DRAFT', costMicrounits: 800 },
+            {
+              sequence: 2,
+              node: 'REVIEW',
+              finishedAt: expect.any(String),
+              costMicrounits: interrupted ? null : 400,
+              errorCode: interrupted ? 'RUN_DEADLINE_EXCEEDED' : 'INTERNAL_ERROR',
+            },
+          ],
+          usageComplete: !interrupted,
+        })
+        expect(JSON.stringify(saved.modelAccounting)).not.toContain('private')
+        const report = await readCourseUsage(userId)
+        expect(report).toMatchObject({
+          runCount: 1n,
+          failureCount: 1n,
+          incompleteUsageCount: interrupted ? 1n : 0n,
+        })
+        expect(Number(report.totalTokens)).toBe(interrupted ? 300 : 450)
+        expect(Number(report.knownCostMicrounits)).toBe(interrupted ? 800 : 1200)
+      } finally {
+        await database.user.delete({ where: { id: userId } })
+      }
+    },
+  )
+
   it('atomically saves the course version and exercises, then replays without regeneration', async () => {
     const { plan, userId } = await createCoursePlan()
     try {
@@ -806,9 +1023,15 @@ describe('M7 course learning package persistence', () => {
       })
       const invalid = structuredClone(validCourseLearningPackage)
       invalid.exercises.multipleChoice[0]!.knowledgePointId = 'unknown'
+      const usage = { inputTokens: 17_000, outputTokens: 16_000, totalTokens: 33_000 }
+      const worker = courseProcessor(async () => ({ candidate: invalid, usage }))
+      expect(await worker.process({ generationRunId: run.id })).toMatchObject({ status: 'FAILED' })
       expect(
-        await courseProcessor(async () => invalid).process({ generationRunId: run.id }),
-      ).toMatchObject({ status: 'FAILED' })
+        await database.courseGenerationRun.findUniqueOrThrow({ where: { id: run.id } }),
+      ).toMatchObject({
+        errorCode: 'MODEL_OUTPUT_INVALID',
+        modelAccounting: { usage, warnings: expect.arrayContaining(['MODEL_BUDGET_EXCEEDED']) },
+      })
       expect(await database.courseVersion.count({ where: { courseId: run.courseId } })).toBe(0)
       expect(
         await database.course.findUniqueOrThrow({ where: { id: run.courseId } }),

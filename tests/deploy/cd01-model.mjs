@@ -117,6 +117,8 @@ export function createModelServer() {
           throw new Error('Expected only the selected lesson material')
       } else if (data.course && data.context?.scenario !== plan.scenarios[0].description)
         throw new Error('Expected a frozen course context')
+      else if (data.course && (input.max_tokens ?? input.max_completion_tokens) !== 16_384)
+        throw new Error('Missing course output allowance')
       const candidate = question
         ? { answer: 'Synthetic explanation of the selected code.' }
         : data.course

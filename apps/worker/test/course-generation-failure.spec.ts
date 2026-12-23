@@ -1,4 +1,8 @@
-import { courseGenerationRequestSchema, LangChainCourseGenerator } from '@knowledgeops/agent-core'
+import {
+  courseGenerationRequestSchema,
+  LangChainCourseGenerator,
+  singleCourseBudget,
+} from '@knowledgeops/agent-core'
 import * as monitoring from '@knowledgeops/observability'
 import { Logger } from '@nestjs/common'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -57,9 +61,11 @@ describe('course generation failure monitoring', () => {
         flush: async () => true,
       }),
     })
+    vi.spyOn(repository, 'saveAccounting').mockResolvedValue()
     vi.spyOn(repository, 'claimForExecution').mockResolvedValue({
       status: 'CLAIMED',
       run: {
+        budget: singleCourseBudget(),
         generationRunId,
         deadlineAt: new Date(Date.now() + 60_000),
         expectedVersion: 1,

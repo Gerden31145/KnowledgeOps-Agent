@@ -95,6 +95,15 @@ describe('course output diagnostics', () => {
 })
 
 describe('LangChainCourseGenerator prompt versions', () => {
+  it('passes the remaining output allowance to the SDK factory', async () => {
+    const { factory } = createModelFactory()
+    const generator = new LangChainCourseGenerator({ apiKey: 'fixture-key' }, factory)
+    await generateCourseCandidate(generator, validCourseGenerationRequest, {
+      maxOutputTokens: 1234,
+    })
+    expect(factory).toHaveBeenCalledWith(expect.objectContaining({ maxOutputTokens: 1234 }))
+  })
+
   it.each(['jsonMode', 'jsonSchema'] as const)(
     'v5 sends frozen context and accepts zero hints in one %s call',
     async (method) => {
