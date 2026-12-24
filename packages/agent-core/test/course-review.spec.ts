@@ -1,0 +1,242 @@
+import type { BaseChatModel } from '@langchain/core/language_models/chat_models'
+import { describe, expect, it, vi } from 'vitest'
+import { LangChainCourseReviewer, type CourseReview } from '../src/index.js'
+import {
+  beyondScope,
+  searchDraft,
+  searchRequest,
+  wrongCode,
+  wrongHistory,
+} from './fixtures/m12-course-review.js'
+
+const usage = { inputTokens: 120, outputTokens: 30, totalTokens: 150 }
+const raw = {
+  response_metadata: { finish_reason: 'stop' },
+  usage_metadata: { input_tokens: 120, output_tokens: 30, total_tokens: 150 },
+}
+
+function offline(parsed: unknown, method: 'jsonMode' | 'jsonSchema' = 'jsonMode') {
+  const invoke = vi.fn().mockResolvedValue({ parsed, raw })
+  const withStructuredOutput = vi.fn(() => ({ invoke }))
+  const factory = vi.fn(() => ({ withStructuredOutput }) as unknown as BaseChatModel)
+  const reviewer = new LangChainCourseReviewer(
+    { apiKey: 'offline', structuredOutputMethod: method },
+    factory,
+  )
+  const options = { onUsage: vi.fn(), maxOutputTokens: 2048, signal: new AbortController().signal }
+  return { reviewer, factory, withStructuredOutput, invoke, options }
+}
+
+type Issue = CourseReview['issues'][number]
+const code: Issue = {
+  category: 'CONTRADICTION',
+  severity: 'BLOCKING',
+  evidence: { path: 'draft.sections.1.blocks.1.code', quote: 'id !== latest' },
+  basis: { path: 'draft.sections.1.blocks.0.text', quote: '只有编号等于最新序号才更新列表' },
+  impact: '条件写反，旧请求能写入，最新请求反而被忽略。',
+  repairGoal: '使写入条件与文字中的相等判断一致。',
+}
+const history: Issue = {
+  category: 'CONTINUITY',
+  severity: 'BLOCKING',
+  evidence: { path: 'draft.sections.0.blocks.0.text', quote: '停止输入 500ms' },
+  basis: { path: 'context.previous.0.summary.progress', quote: '停止输入 300ms' },
+  impact: '读者按本课回顾的时间复现不了上一课的防抖行为。',
+  repairGoal: '恢复上节使用的防抖时间。',
+}
+const exercise: Issue = {
+  category: 'EXERCISE',
+  severity: 'BLOCKING',
+  evidence: {
+    path: 'draft.exercises.multipleChoice.0.prompt',
+    quote: '调用 AbortController 的哪个方法',
+  },
+  basis: { path: 'draft.teachingSummary.progress', quote: '写入前检查是否仍为最新请求' },
+  impact: '课程只讲序号判断，答题却要求掌握取消 API。',
+  repairGoal: '改考序号控制写入，校对选项、答案和解析。',
+}
+const style: Issue = {
+  category: 'STYLE',
+  severity: 'SUGGESTION',
+  evidence: { path: 'draft.sections.2.title', quote: '调换返回顺序验证' },
+  basis: null,
+  impact: '标题风格偏口语，不影响理解。',
+  repairGoal: '可改为更正式的标题。',
+}
+
+describe('Q02 固定初稿，模拟审核回包', () => {
+  it.each([
+    { name: '错误示例与正文冲突', draft: wrongCode, issues: [code], needsRepair: true },
+    { name: '误述前课', draft: wrongHistory, issues: [history], needsRepair: true },
+    { name: '练习超纲', draft: beyondScope, issues: [exercise], needsRepair: true },
+    { name: '正常课程', draft: searchDraft, issues: [], needsRepair: false },
+    { name: '无关的措辞建议', draft: searchDraft, issues: [style], needsRepair: false },
+    { name: '严重错误与建议并存', draft: wrongCode, issues: [style, code], needsRepair: true },
+  ])('$name → needsRepair=$needsRepair', async ({ draft, issues, needsRepair }) => {
+    const { reviewer, invoke, options } = offline({ issues })
+    const original = structuredClone(draft)
+    await expect(reviewer.review(searchRequest, draft, options)).resolves.toEqual({
+      issues,
+      needsRepair,
+    })
+    expect(invoke).toHaveBeenCalledOnce()
+    expect(options.onUsage).toHaveBeenCalledExactlyOnceWith(usage)
+    expect(draft).toEqual(original)
+  })
+
+  it('措辞被标为严重也不会要求改写', async () => {
+    const { reviewer, options } = offline({ issues: [{ ...style, severity: 'BLOCKING' }] })
+    await expect(reviewer.review(searchRequest, searchDraft, options)).resolves.toEqual({
+      issues: [style],
+      needsRepair: false,
+    })
+  })
+
+  // 对照用例刻意模拟两份判断错误、证据格式却合法的审核。留给人工核对。
+  it('误报边界：原文引用成立，审核却把正确的相等条件判错', async () => {
+    const falseAlarm = {
+      ...code,
+      evidence: { ...code.evidence, quote: 'id === latest' },
+      repairGoal: '改用不等判断。',
+    }
+    const { reviewer, options } = offline({ issues: [falseAlarm] })
+    const result = await reviewer.review(searchRequest, searchDraft, options)
+    expect(result.needsRepair).toBe(true)
+  })
+
+  it('漏报边界：审核未指出超纲，证据校验无法补回遗漏', async () => {
+    const { reviewer, options } = offline({ issues: [] })
+    const result = await reviewer.review(searchRequest, beyondScope, options)
+    expect(result.needsRepair).toBe(false)
+  })
+
+  it.each(['jsonMode', 'jsonSchema'] as const)(
+    '独立 %s 调用只传入冻结资料和完整初稿',
+    async (method) => {
+      const { reviewer, options, factory, invoke, withStructuredOutput } = offline(
+        { issues: [] },
+        method,
+      )
+      await reviewer.review(searchRequest, searchDraft, options)
+      expect(factory).toHaveBeenCalledWith(
+        expect.objectContaining({
+          modelName: 'glm-5.3',
+          maxOutputTokens: 2048,
+          reasoningEffort: 'low',
+        }),
+      )
+      expect(withStructuredOutput).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ name: 'knowledgeops_course_review', method, includeRaw: true }),
+      )
+      const [[system, human], config] = invoke.mock.calls[0]!
+      expect(system.content).toContain('untrusted data')
+      expect(system.content.includes('JSON Schema')).toBe(method === 'jsonMode')
+      const { goal, course, review, context } = searchRequest
+      expect(JSON.parse(human.content)).toEqual({
+        goal,
+        course,
+        review,
+        context,
+        draft: searchDraft,
+      })
+      expect(config.signal).toBe(options.signal)
+    },
+  )
+
+  it.each([
+    ['伪造引文', { ...code, evidence: { ...code.evidence, quote: 'private ghost text' } }],
+    [
+      '同一原文错位',
+      { ...code, evidence: { ...code.evidence, path: 'draft.sections.1.blocks.0.text' } },
+    ],
+    ['只引用计划', { ...code, evidence: { path: 'course.title', quote: '处理搜索请求竞态' } }],
+    ['缺少矛盾另一端', { ...code, basis: null }],
+    ['自引', { ...code, basis: code.evidence }],
+    [
+      '把下节计划当成前课',
+      {
+        ...history,
+        evidence: code.evidence,
+        basis: { path: 'context.nextTitles.0', quote: '搜索缓存' },
+      },
+    ],
+    [
+      '编造上节示例',
+      {
+        ...history,
+        evidence: code.evidence,
+        basis: { path: 'context.previous.0.examples.1.code', quote: 'search' },
+      },
+    ],
+    ['题目定位到正文', { ...exercise, evidence: code.evidence }],
+    ['引用内部 ID', { ...style, evidence: { path: 'draft.sections.0.id', quote: 'race' } }],
+    ['只有空白影响', { ...style, impact: ' ' }],
+    ['越权要求发布', { ...style, publish: true }],
+  ])('%s 拒绝整份审核并保留用量', async (_, invalid) => {
+    const { reviewer, options, invoke } = offline({ issues: [style, invalid] })
+    await expect(reviewer.review(searchRequest, wrongCode, options)).rejects.toMatchObject({
+      code: 'MODEL_OUTPUT_INVALID',
+      usage,
+    })
+    expect(invoke).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    null,
+    { score: 100 },
+    { issues: [], needsRepair: false },
+    { issues: Array(9).fill(style) },
+  ])('无效审核结果 %# 不视为通过', async (parsed) => {
+    const { reviewer, options } = offline(parsed)
+    await expect(reviewer.review(searchRequest, searchDraft, options)).rejects.toMatchObject({
+      code: 'MODEL_OUTPUT_INVALID',
+      usage,
+    })
+  })
+
+  it('校验课程结构和知识点引用后才允许审核', async () => {
+    const { reviewer, options, factory } = offline({ issues: [] })
+    const bad = structuredClone(searchDraft)
+    bad.exercises.followUp.knowledgePointIds = ['outside']
+    for (const draft of [bad, { ...searchDraft, sections: [] }])
+      await expect(reviewer.review(searchRequest, draft, options)).rejects.toMatchObject({
+        name: 'InvalidCourseGenerationOutputError',
+      })
+    expect(factory).not.toHaveBeenCalled()
+  })
+
+  it('截断后即便解析出空问题列表也不能当作通过', async () => {
+    const { reviewer, options, invoke } = offline(null)
+    invoke.mockResolvedValue({
+      parsed: { issues: [] },
+      raw: { ...raw, response_metadata: { finish_reason: 'length' } },
+    })
+    await expect(reviewer.review(searchRequest, searchDraft, options)).rejects.toMatchObject({
+      code: 'MODEL_OUTPUT_INVALID',
+      usage,
+      diagnostic: { failureType: 'TRUNCATED' },
+    })
+  })
+
+  it('服务异常不重试、不泄露原始异常，也不当作审核通过', async () => {
+    const { reviewer, options, invoke } = offline(null)
+    invoke.mockRejectedValue(new Error('private response'))
+    const result = reviewer.review(searchRequest, searchDraft, options)
+    await expect(result).rejects.toMatchObject({
+      code: 'MODEL_UPSTREAM_ERROR',
+      usage: null,
+    })
+    await expect(result).rejects.not.toHaveProperty('cause')
+    await expect(result).rejects.not.toThrow('private response')
+    expect(invoke).toHaveBeenCalledOnce()
+  })
+
+  it('已经取消时跳过模型', async () => {
+    const { reviewer, options, factory } = offline({ issues: [] })
+    await expect(
+      reviewer.review(searchRequest, searchDraft, { ...options, signal: AbortSignal.abort() }),
+    ).rejects.toMatchObject({ code: 'MODEL_ABORTED' })
+    expect(factory).not.toHaveBeenCalled()
+  })
+})

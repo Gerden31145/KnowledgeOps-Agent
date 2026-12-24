@@ -61,10 +61,13 @@ export {
   type CourseGenerationRequest,
   type CourseOutputDiagnostic,
 } from './course-generation/course-generation.js'
+export { CourseGenerationModelError } from './course-generation/langchain-course-model.js'
+export { LangChainCourseGenerator } from './course-generation/langchain-course-generator.js'
 export {
-  CourseGenerationModelError,
-  LangChainCourseGenerator,
-} from './course-generation/langchain-course-generator.js'
+  COURSE_REVIEW_PROMPT_VERSION,
+  LangChainCourseReviewer,
+  type CourseReview,
+} from './course-generation/course-review.js'
 export {
   COURSE_QUESTION_OUTPUT_SCHEMA_VERSION,
   COURSE_QUESTION_POLICIES,

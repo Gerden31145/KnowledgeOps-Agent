@@ -193,6 +193,15 @@ const courseFields = new Set([
   'knowledgePointIds',
   'rubric',
   'referenceAnswer',
+  'issues',
+  'category',
+  'severity',
+  'evidence',
+  'basis',
+  'path',
+  'quote',
+  'impact',
+  'repairGoal',
 ])
 
 export function courseSchemaDiagnostic(error: z.core.$ZodError): CourseOutputDiagnostic {
@@ -238,25 +247,23 @@ export function courseGenerationSchemaFor(model: CourseGenerationRequest['model'
   return null
 }
 
-export async function generateCourseCandidate(
-  port: CourseGenerationPort,
-  request: unknown,
-  options?: CourseGenerationOptions,
-): Promise<CourseGenerationOutput> {
+export function parseCourseRequest(request: unknown) {
   const parsedRequest = courseGenerationRequestSchema.safeParse(request)
   if (!parsedRequest.success) throw new InvalidCourseGenerationRequestError()
   const schema = courseGenerationSchemaFor(parsedRequest.data.model)
   if (!schema) throw new InvalidCourseGenerationRequestError()
+  return { request: parsedRequest.data, schema }
+}
 
-  const response = unwrapModelCallResponse(await port.generate(parsedRequest.data, options))
-  options?.onUsage?.(response.usage)
-  const parsedCandidate = schema.safeParse(response.candidate)
+export function parseCourseDraft(
+  { request, schema }: ReturnType<typeof parseCourseRequest>,
+  candidate: unknown,
+): CourseGenerationOutput {
+  const parsedCandidate = schema.safeParse(candidate)
   if (!parsedCandidate.success)
     throw new InvalidCourseGenerationOutputError(courseSchemaDiagnostic(parsedCandidate.error))
 
-  const knowledgePointIds = new Set(
-    parsedRequest.data.course.knowledgePoints.map((point) => point.id),
-  )
+  const knowledgePointIds = new Set(request.course.knowledgePoints.map((point) => point.id))
   const referencedIds = [
     ...parsedCandidate.data.exercises.multipleChoice.map((question) => question.knowledgePointId),
     ...parsedCandidate.data.exercises.followUp.knowledgePointIds,
@@ -265,4 +272,15 @@ export async function generateCourseCandidate(
     throw new InvalidCourseGenerationOutputError({ failureType: 'KNOWLEDGE_REFERENCE' })
 
   return parsedCandidate.data
+}
+
+export async function generateCourseCandidate(
+  port: CourseGenerationPort,
+  request: unknown,
+  options?: CourseGenerationOptions,
+): Promise<CourseGenerationOutput> {
+  const parsed = parseCourseRequest(request)
+  const response = unwrapModelCallResponse(await port.generate(parsed.request, options))
+  options?.onUsage?.(response.usage)
+  return parseCourseDraft(parsed, response.candidate)
 }
