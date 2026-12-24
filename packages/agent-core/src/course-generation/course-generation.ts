@@ -27,6 +27,27 @@ export const CONTINUOUS_COURSE_VERSIONS = {
   outputSchemaVersion: 'course-generation-output-v3',
 } as const
 
+// Queued v5 calls retain the original structured output contract, including repairs.
+export const V5_MAX_SUMMARY_EXAMPLES = 3
+export const v5TeachingSummarySchema = teachingSummarySchema.extend({
+  exampleBlockIds: teachingSummarySchema.shape.exampleBlockIds.max(V5_MAX_SUMMARY_EXAMPLES),
+})
+const v5CourseSchema = continuousCoursePackageSchema.safeExtend({
+  teachingSummary: v5TeachingSummarySchema,
+})
+
+export const COMPACT_COURSE_VERSIONS = {
+  promptVersion: 'course-generation-v6',
+  outputSchemaVersion: 'course-generation-output-v4',
+} as const
+
+export function requiresCourseContext(promptVersion: string) {
+  return (
+    promptVersion === CONTINUOUS_COURSE_VERSIONS.promptVersion ||
+    promptVersion === COMPACT_COURSE_VERSIONS.promptVersion
+  )
+}
+
 export const MAX_PREVIOUS_COURSES = 2
 export const MAX_EXAMPLE_LENGTH = 1200
 export const MAX_TOTAL_EXAMPLE_LENGTH = 2400
@@ -143,9 +164,8 @@ export const courseGenerationRequestSchema = baseRequestSchema
   })
   .refine(
     (request) =>
-      (request.model.promptVersion === CONTINUOUS_COURSE_VERSIONS.promptVersion) ===
-      (request.context !== undefined),
-    'Only v5 requires frozen course context',
+      requiresCourseContext(request.model.promptVersion) === (request.context !== undefined),
+    'Frozen context is required only for continuous courses',
   )
 
 export interface CourseGenerationOptions {
@@ -202,6 +222,8 @@ const courseFields = new Set([
   'options',
   'text',
   'correctOptionId',
+  'correctAnswer',
+  'reuse',
   'followUp',
   'knowledgePointIds',
   'rubric',
@@ -245,6 +267,11 @@ export function courseGenerationSchemaFor(model: CourseGenerationRequest['model'
   if (
     model.promptVersion === CONTINUOUS_COURSE_VERSIONS.promptVersion &&
     model.outputSchemaVersion === CONTINUOUS_COURSE_VERSIONS.outputSchemaVersion
+  )
+    return v5CourseSchema
+  if (
+    model.promptVersion === COMPACT_COURSE_VERSIONS.promptVersion &&
+    model.outputSchemaVersion === COMPACT_COURSE_VERSIONS.outputSchemaVersion
   )
     return continuousCoursePackageSchema
   if (

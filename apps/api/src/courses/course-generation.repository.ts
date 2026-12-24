@@ -1,5 +1,5 @@
 import {
-  CONTINUOUS_COURSE_VERSIONS,
+  COMPACT_COURSE_VERSIONS,
   COURSE_REVIEW_POLICY,
   courseContextSnapshotSchema,
   courseGenerationRequestSchema,
@@ -159,7 +159,7 @@ export async function requestCourseGenerationForTask(
   // Only new runs read the feature flag. Workers use the versions persisted below.
   const generationInput = continuous
     ? {
-        ...CONTINUOUS_COURSE_VERSIONS,
+        ...COMPACT_COURSE_VERSIONS,
         contextSnapshot: courseContextSnapshotSchema.parse({
           ...(reviewEnabled ? { reviewPolicy: COURSE_REVIEW_POLICY } : {}),
           goal: { title: plan.goal.title, currentLevel: plan.goal.currentLevel },

@@ -1,5 +1,5 @@
 import {
-  CONTINUOUS_COURSE_VERSIONS,
+  requiresCourseContext,
   courseContextSnapshotSchema,
   courseGenerationRequestSchema,
   courseBudgetSchema,
@@ -147,10 +147,9 @@ export class CourseGenerationRunRepository {
         run.modelAccounting === null
           ? singleCourseBudget(pricing ?? undefined)
           : queuedAccounting.parse(run.modelAccounting).budget
-      const frozen =
-        run.promptVersion === CONTINUOUS_COURSE_VERSIONS.promptVersion
-          ? courseContextSnapshotSchema.parse(run.contextSnapshot)
-          : null
+      const frozen = requiresCourseContext(run.promptVersion)
+        ? courseContextSnapshotSchema.parse(run.contextSnapshot)
+        : null
       if (frozen && frozen.course.taskId !== run.course.task.id)
         throw new Error('Course snapshot belongs to a different task')
       // A missing ledger must never downgrade an opted-in Run to draft-only.

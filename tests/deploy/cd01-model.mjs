@@ -76,6 +76,47 @@ export const course = {
   },
 }
 
+export const compactCourse = {
+  sections: course.sections.map(({ title, blocks }) => ({
+    title,
+    blocks: [
+      ...blocks.map((block) =>
+        block.type === 'code'
+          ? { type: block.type, language: block.language, code: block.code, reuse: true }
+          : block,
+      ),
+      ...blocks
+        .filter((block) => block.type === 'code')
+        .map((block) => ({
+          type: 'code',
+          language: 'shell',
+          code: block.id === 'build' ? 'docker image ls' : 'docker ps',
+          reuse: true,
+        })),
+    ],
+  })),
+  teachingSummary: {
+    concepts: course.teachingSummary.concepts,
+    progress: course.teachingSummary.progress,
+    openProblem: course.teachingSummary.openProblem,
+  },
+  multipleChoice: course.exercises.multipleChoice.map(
+    ({ knowledgePointId, prompt, explanation }) => ({
+      knowledgePointId,
+      prompt,
+      explanation,
+      options: { A: 'a', B: 'b', C: 'c', D: 'd' },
+      correctAnswer: 'A',
+    }),
+  ),
+  followUp: {
+    knowledgePointIds: course.exercises.followUp.knowledgePointIds,
+    prompt: course.exercises.followUp.prompt,
+    rubric: course.exercises.followUp.rubric,
+    referenceAnswer: course.exercises.followUp.referenceAnswer,
+  },
+}
+
 export function createModelServer() {
   let calls = 0
   return createServer(async (request, response) => {
@@ -124,7 +165,9 @@ export function createModelServer() {
         : data.draft
           ? reviewOrRepair(data)
           : data.course
-            ? course
+            ? data.model.promptVersion === 'course-generation-v6'
+              ? compactCourse
+              : course
             : plan
       calls += 1
       response.end(

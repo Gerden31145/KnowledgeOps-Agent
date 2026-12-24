@@ -3,11 +3,14 @@ import { describe, expect, it, vi } from 'vitest'
 
 import {
   CONTINUOUS_COURSE_VERSIONS,
+  COMPACT_COURSE_VERSIONS,
   LangChainCourseGenerator,
   generateCourseCandidate,
 } from '../src/index.js'
 import {
   continuousCourse,
+  assembledCourse,
+  compactCourse,
   legacyCourseLearningPackage,
   validCourseGenerationRequest,
   validCourseLearningPackage,
@@ -189,5 +192,170 @@ describe('LangChainCourseGenerator prompt versions', () => {
       })
     }
     expect(invoke).not.toHaveBeenCalled()
+  })
+})
+
+describe('Q05 compact course generation', () => {
+  const request = {
+    ...validCourseGenerationRequest,
+    model: { ...validCourseGenerationRequest.model, ...COMPACT_COURSE_VERSIONS },
+    context: { stage: 'Browser', nextTitles: [], previous: [], scenario: null, teachingPlan: null },
+  }
+  const raw = { usage_metadata: { input_tokens: 10, output_tokens: 20, total_tokens: 30 } }
+  it.each(['jsonMode', 'jsonSchema'] as const)(
+    'assembles the same package on repeated %s calls',
+    async (method) => {
+      const { factory, invoke } = createModelFactory()
+      invoke.mockResolvedValue({ parsed: compactCourse, raw })
+      const generator = new LangChainCourseGenerator(
+        { apiKey: 'fixture', structuredOutputMethod: method },
+        factory,
+      )
+      for (let i = 0; i < 2; i++)
+        await expect(generateCourseCandidate(generator, request)).resolves.toEqual(assembledCourse)
+      expect(invoke).toHaveBeenCalledTimes(2)
+      const [system, human] = invoke.mock.calls[0]![0] as { content: string }[]
+      expect(JSON.parse(human!.content)).toEqual(request)
+      expect(system!.content).toContain('correctAnswer')
+      expect(system!.content).not.toMatch(/exampleBlockIds|correctOptionId|exercises\.followUp/)
+    },
+  )
+
+  it('preserves every marked example even when the next request cannot fit all of them', async () => {
+    const { factory, invoke } = createModelFactory()
+    const parsed = {
+      ...compactCourse,
+      sections: Array.from({ length: 5 }, (_, i) => ({
+        title: 'Example ' + i,
+        blocks: [
+          { type: 'text', text: 'Explanation' },
+          { type: 'code', language: 'javascript', code: 'x'.repeat(600), reuse: true },
+        ],
+      })),
+    }
+    invoke.mockResolvedValue({ parsed, raw })
+    const result = await generateCourseCandidate(
+      new LangChainCourseGenerator({ apiKey: 'fixture' }, factory),
+      request,
+    )
+    expect(result).toMatchObject({
+      teachingSummary: { exampleBlockIds: ['code-1', 'code-2', 'code-3', 'code-4', 'code-5'] },
+    })
+    expect(invoke.mock.calls[0]![0][0].content).not.toContain('at most 3')
+  })
+
+  it('keeps answer letters and only selected examples across sections', async () => {
+    const { factory, invoke } = createModelFactory()
+    const parsed = structuredClone(compactCourse)
+    const code = { type: 'code', language: 'javascript', code: 'alert(1)', reuse: false } as const
+    parsed.sections[0]!.blocks.push(code)
+    parsed.sections[2]!.blocks.push({ ...code, reuse: true })
+    parsed.multipleChoice[1]!.correctAnswer = 'D'
+    invoke.mockResolvedValue({ parsed, raw })
+    const result = await generateCourseCandidate(
+      new LangChainCourseGenerator({ apiKey: 'fixture' }, factory),
+      request,
+    )
+    expect(result).toMatchObject({ teachingSummary: { exampleBlockIds: ['code-2', 'code-3'] } })
+    expect(result.exercises.multipleChoice[1]!.correctOptionId).toBe('d')
+  })
+
+  it.each([
+    [
+      'missing answer',
+      {
+        multipleChoice: [
+          { ...compactCourse.multipleChoice[0], correctAnswer: undefined },
+          ...compactCourse.multipleChoice.slice(1),
+        ],
+      },
+    ],
+    [
+      'duplicate option',
+      {
+        multipleChoice: [
+          {
+            ...compactCourse.multipleChoice[0],
+            options: { A: 'one', B: ' one ', C: 'two', D: 'three' },
+          },
+          ...compactCourse.multipleChoice.slice(1),
+        ],
+      },
+    ],
+    [
+      'invented IDs',
+      { teachingSummary: { ...compactCourse.teachingSummary, exampleBlockIds: ['foreign'] } },
+    ],
+    [
+      'duplicate knowledge',
+      { followUp: { ...compactCourse.followUp, knowledgePointIds: ['event-loop', 'event-loop'] } },
+    ],
+    [
+      'missing explanation',
+      { sections: Array(3).fill({ title: 'Only hint', blocks: [{ type: 'hint', text: 'hint' }] }) },
+    ],
+    [
+      'leaked answer',
+      {
+        teachingSummary: {
+          ...compactCourse.teachingSummary,
+          progress: compactCourse.followUp.referenceAnswer,
+        },
+      },
+    ],
+    ['old wrapper', { exercises: continuousCourse.exercises }],
+  ] as const)('rejects %s and retains usage', async (_, fields) => {
+    const { factory, invoke } = createModelFactory()
+    invoke.mockResolvedValue({ parsed: { ...compactCourse, ...fields }, raw })
+    await expect(
+      generateCourseCandidate(
+        new LangChainCourseGenerator({ apiKey: 'fixture' }, factory),
+        request,
+      ),
+    ).rejects.toMatchObject({
+      code: 'MODEL_OUTPUT_INVALID',
+      usage: { totalTokens: 30 },
+      diagnostic: { failureType: 'SCHEMA_VALIDATION' },
+    })
+    expect(invoke).toHaveBeenCalledOnce()
+  })
+
+  it('checks knowledge against the frozen course after recording usage', async () => {
+    const { factory, invoke } = createModelFactory()
+    const onUsage = vi.fn()
+    invoke.mockResolvedValue({
+      parsed: {
+        ...compactCourse,
+        followUp: { ...compactCourse.followUp, knowledgePointIds: ['other'] },
+      },
+      raw,
+    })
+    await expect(
+      generateCourseCandidate(
+        new LangChainCourseGenerator({ apiKey: 'fixture' }, factory),
+        request,
+        { onUsage },
+      ),
+    ).rejects.toMatchObject({ diagnostic: { failureType: 'KNOWLEDGE_REFERENCE' } })
+    expect(onUsage).toHaveBeenCalledWith({ inputTokens: 10, outputTokens: 20, totalTokens: 30 })
+  })
+
+  it('rejects missing context or a mixed version before calling the SDK', async () => {
+    const { factory } = createModelFactory()
+    const generator = new LangChainCourseGenerator({ apiKey: 'fixture' }, factory)
+    for (const invalid of [
+      { ...request, context: undefined },
+      {
+        ...request,
+        model: {
+          ...request.model,
+          outputSchemaVersion: CONTINUOUS_COURSE_VERSIONS.outputSchemaVersion,
+        },
+      },
+    ])
+      await expect(generateCourseCandidate(generator, invalid)).rejects.toMatchObject({
+        name: 'InvalidCourseGenerationRequestError',
+      })
+    expect(factory).not.toHaveBeenCalled()
   })
 })

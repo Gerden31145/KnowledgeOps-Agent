@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout } from 'node:timers/promises'
 import {
   CONTINUOUS_COURSE_VERSIONS,
+  COMPACT_COURSE_VERSIONS,
   SCENARIO_PLAN_VERSIONS,
   courseContextSnapshotSchema,
 } from '@knowledgeops/agent-core'
@@ -68,7 +69,7 @@ try {
       })
     })
     console.log(JSON.stringify({ event: 'cd01-seeded', runId, goalId, userId }))
-  } else if (action === 'course' || action === 'reviewed-course') {
+  } else if (action === 'course' || action === 'compact-course' || action === 'reviewed-course') {
     // Reuse a run started by the API, or create one for Worker-only smoke.
     const planRunId = process.argv[3]
     assert.match(planRunId ?? '', /^[a-f\d-]{36}$/i)
@@ -139,7 +140,7 @@ try {
             modelCatalogId: 'cd01-model',
             modelProvider: 'openai',
             modelName: 'cd01-fake',
-            ...CONTINUOUS_COURSE_VERSIONS,
+            ...(action === 'compact-course' ? COMPACT_COURSE_VERSIONS : CONTINUOUS_COURSE_VERSIONS),
             contextSnapshot,
             deadlineAt: new Date(Date.now() + 120_000),
           },
@@ -201,7 +202,17 @@ try {
     if (action === 'course') assert.deepEqual(run.modelAccounting.usage, draft.usage)
     assert.equal(run.courseVersion.content.sections.length, 3)
     assert.equal(run.courseVersion.teachingSummary.progress, 'Packaged the application.')
-    assert.deepEqual(run.courseVersion.teachingSummary.exampleBlockIds, ['build', 'run'])
+    if (action !== 'course') {
+      assert.equal(run.promptVersion, COMPACT_COURSE_VERSIONS.promptVersion)
+      assert.equal(run.outputSchemaVersion, COMPACT_COURSE_VERSIONS.outputSchemaVersion)
+      assert.deepEqual(run.courseVersion.teachingSummary.exampleBlockIds, [
+        'code-1',
+        'code-2',
+        'code-3',
+        'code-4',
+      ])
+      assert.equal(run.courseVersion.exerciseSet.body.multipleChoice[0].correctOptionId, 'a')
+    } else assert.deepEqual(run.courseVersion.teachingSummary.exampleBlockIds, ['build', 'run'])
     assert.equal(run.courseVersion.exerciseSet.body.multipleChoice.length, 4)
     console.log(
       JSON.stringify({

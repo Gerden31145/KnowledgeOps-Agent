@@ -170,6 +170,8 @@ export const courseCodeBlockSchema = z.strictObject({
   code: z.string().max(2_000).regex(/\S/),
 })
 
+const maxSections = 6
+const maxBlocksPerSection = 8
 export const flexibleCourseSectionSchema = z.strictObject({
   id: courseReferenceIdSchema,
   title: courseSectionSchema.shape.title,
@@ -184,7 +186,7 @@ export const flexibleCourseSectionSchema = z.strictObject({
       ]),
     )
     .min(1)
-    .max(8)
+    .max(maxBlocksPerSection)
     .refine(
       (blocks) => blocks.some((block) => block.type === 'text'),
       'Each section needs explanatory text',
@@ -205,7 +207,8 @@ export const courseContentSchema = z.strictObject({
     ),
 })
 
-export const MAX_SUMMARY_EXAMPLES = 3
+// Every section needs at least one text block. All remaining blocks can be referenced.
+export const MAX_SUMMARY_EXAMPLES = maxSections * (maxBlocksPerSection - 1)
 export const teachingSummarySchema = z.strictObject({
   concepts: z.array(z.string().trim().min(1).max(80)).min(1).max(4),
   progress: z.string().trim().min(1).max(240),
@@ -272,7 +275,7 @@ function checkReferenceAnswer(
 
 export const continuousCoursePackageSchema = z
   .strictObject({
-    sections: z.array(flexibleCourseSectionSchema).min(3).max(6),
+    sections: z.array(flexibleCourseSectionSchema).min(3).max(maxSections),
     teachingSummary: teachingSummarySchema,
     exercises: generatedExercisesSchema,
   })

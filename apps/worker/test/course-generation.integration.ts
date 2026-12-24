@@ -5,6 +5,7 @@ import {
   LangChainCourseRepairer,
   SCENARIO_PLAN_VERSIONS,
   CONTINUOUS_COURSE_VERSIONS,
+  COMPACT_COURSE_VERSIONS,
   courseContextSnapshotSchema,
   type CourseGenerationRequest,
 } from '@knowledgeops/agent-core'
@@ -23,6 +24,8 @@ import {
 } from '../../../packages/agent-core/test/fixtures/plan-generation.js'
 import {
   continuousCourse,
+  compactCourse,
+  assembledCourse,
   validCourseLearningPackage,
 } from '../../../packages/agent-core/test/fixtures/course-generation.js'
 import { PlanGenerationJobProcessor } from '../src/plan-generation/plan-generation-job-processor.js'
@@ -202,9 +205,22 @@ describe('M7 course learning package persistence', () => {
           )
           candidate.teachingSummary.exampleBlockIds = ['too-big-for-remainder', 'fits']
         } else if (task.id === b!.id) {
-          candidate.sections[0]!.blocks.push(snippet('setup', 1000), snippet('oversized', 1201))
+          candidate.sections[0]!.blocks.push(
+            snippet('setup', 500),
+            snippet('oversized', 1201),
+            snippet('extra', 300),
+            snippet('fourth', 200),
+            snippet('no-room', 201),
+          )
           candidate.sections[2]!.blocks.push(snippet('usage', 1200))
-          candidate.teachingSummary.exampleBlockIds = ['usage', 'oversized', 'setup']
+          candidate.teachingSummary.exampleBlockIds = [
+            'usage',
+            'oversized',
+            'setup',
+            'extra',
+            'fourth',
+            'no-room',
+          ]
         }
         const generated = await courseProcessor(async () => candidate).process({ generationRunId })
         expect(generated.status).toBe('SUCCEEDED')
@@ -237,7 +253,7 @@ describe('M7 course learning package persistence', () => {
       const run = await database.courseGenerationRun.findUniqueOrThrow({
         where: { id: generationRunId },
       })
-      expect(run).toMatchObject(CONTINUOUS_COURSE_VERSIONS)
+      expect(run).toMatchObject(COMPACT_COURSE_VERSIONS)
       const snapshot = courseContextSnapshotSchema.parse(run.contextSnapshot)
       expect(snapshot.context).toMatchObject({
         scenario: input.scenarios[0]!.description,
@@ -247,8 +263,15 @@ describe('M7 course learning package persistence', () => {
             title: 'bravo',
             courseVersionId: versions.get('bravo'),
             sameScenario: true,
-            summary: { exampleBlockIds: ['usage', 'oversized', 'setup'] },
-            examples: [snippet('usage', 1200), snippet('setup', 1000)],
+            summary: {
+              exampleBlockIds: ['usage', 'oversized', 'setup', 'extra', 'fourth', 'no-room'],
+            },
+            examples: [
+              snippet('usage', 1200),
+              snippet('setup', 500),
+              snippet('extra', 300),
+              snippet('fourth', 200),
+            ],
           },
           {
             title: 'alpha',
@@ -293,6 +316,11 @@ describe('M7 course learning package persistence', () => {
       const legacy = new CourseGenerationRepository(database, 300_000)
       const queued = await legacy.request(taskId, userId)
       const repository = new CourseGenerationRunRepository(database)
+      // Simulate a Run persisted before the v6 rollout.
+      await database.courseGenerationRun.update({
+        where: { id: queued.generationRunId },
+        data: CONTINUOUS_COURSE_VERSIONS,
+      })
       const claimed = await repository.claimForExecution(queued.generationRunId, new Date())
       if (claimed.status !== 'CLAIMED') throw new Error('Expected a queued course')
       expect(claimed.run.request.model).toMatchObject(CONTINUOUS_COURSE_VERSIONS)
@@ -619,9 +647,11 @@ describe('M7 course learning package persistence', () => {
     true,
     true,
   )
-  const question = continuousCourse.exercises.multipleChoice[0]!
-  const draft = structuredClone(continuousCourse)
+  const question = assembledCourse.exercises.multipleChoice[0]!
+  const draft = structuredClone(assembledCourse)
   draft.exercises.multipleChoice[0] = { ...question, prompt: 'AbortController 如何取消请求？' }
+  const compactDraft = structuredClone(compactCourse)
+  compactDraft.multipleChoice[0]!.prompt = draft.exercises.multipleChoice[0]!.prompt
   const issue = {
     category: 'EXERCISE',
     severity: 'BLOCKING',
@@ -693,7 +723,7 @@ describe('M7 course learning package persistence', () => {
         const duplicate = vi.fn()
         const invoke = vi
           .fn()
-          .mockResolvedValueOnce({ parsed: repair ? draft : continuousCourse, raw })
+          .mockResolvedValueOnce({ parsed: repair ? compactDraft : compactCourse, raw })
           .mockImplementationOnce(async () => {
             const current = await read()
             expect(current.courseVersion).toBeNull()
@@ -705,7 +735,7 @@ describe('M7 course learning package persistence', () => {
               new FinalizeCourseGenerationRun(database).execute({
                 generationRunId,
                 expectedRunVersion: current.version,
-                candidate: continuousCourse,
+                candidate: assembledCourse,
                 finishedAt: new Date(),
               }),
             ).rejects.toMatchObject({ code: 'COURSE_REVIEW_REQUIRED' })
@@ -730,14 +760,14 @@ describe('M7 course learning package persistence', () => {
         const count = repair ? 4 : 2
         expect(invoke).toHaveBeenCalledTimes(count)
         const lastInput = JSON.parse(invoke.mock.calls[count - 1]![0][1].content)
-        expect(lastInput.draft).toEqual(continuousCourse)
+        expect(lastInput.draft).toEqual(assembledCourse)
         expect(lastInput).not.toHaveProperty('issues')
         const run = await read()
         expect(run.course.versions).toHaveLength(1)
         expect(run.courseVersion).toMatchObject({
-          content: { sections: continuousCourse.sections },
-          teachingSummary: continuousCourse.teachingSummary,
-          exerciseSet: { body: continuousCourse.exercises },
+          content: { sections: assembledCourse.sections },
+          teachingSummary: assembledCourse.teachingSummary,
+          exerciseSet: { body: assembledCourse.exercises },
         })
         const totalTokens = overBudget ? 65_736 : count * 150
         expect(run.modelAccounting).toMatchObject({
@@ -777,7 +807,7 @@ describe('M7 course learning package persistence', () => {
         const job = await continuousRequests.request(readyTaskIds[0]!, userId)
         const invoke = vi
           .fn()
-          .mockResolvedValueOnce({ parsed: structuredClone(draft), raw })
+          .mockResolvedValueOnce({ parsed: structuredClone(compactDraft), raw })
           .mockResolvedValueOnce({ parsed: { issues: [issue] }, raw })
           .mockResolvedValueOnce({ parsed: patch, raw })
           .mockResolvedValueOnce({ parsed: { issues: [] }, raw })
@@ -791,7 +821,7 @@ describe('M7 course learning package persistence', () => {
           include: { courseVersion: { include: { exerciseSet: true } } },
         })
         expect(run.courseVersion?.exerciseSet?.body).toEqual(
-          reviewed ? continuousCourse.exercises : draft.exercises,
+          reviewed ? assembledCourse.exercises : draft.exercises,
         )
         expect(run.modelAccounting).toMatchObject({
           usage: { totalTokens: 150 * calls },
@@ -821,9 +851,9 @@ describe('M7 course learning package persistence', () => {
       expect(await disabled.request(taskId, userId)).toEqual(queued)
       const invoke = vi
         .fn()
-        .mockResolvedValueOnce({ parsed: draft, raw })
+        .mockResolvedValueOnce({ parsed: compactDraft, raw })
         .mockRejectedValueOnce(new Error('review unavailable'))
-        .mockResolvedValueOnce({ parsed: continuousCourse, raw })
+        .mockResolvedValueOnce({ parsed: compactCourse, raw })
       const worker = reviewedWorker(invoke)
       const read = (id: string) =>
         database.courseGenerationRun.findUniqueOrThrow({
@@ -849,9 +879,9 @@ describe('M7 course learning package persistence', () => {
       const published = await read(retry.generationRunId)
       expect(published).toMatchObject({
         retryOfRunId: queued.generationRunId,
-        ...CONTINUOUS_COURSE_VERSIONS,
+        ...COMPACT_COURSE_VERSIONS,
         modelAccounting: { budget: { maxCalls: 1 }, attempts: [{ node: 'DRAFT' }] },
-        courseVersion: { content: { sections: continuousCourse.sections } },
+        courseVersion: { content: { sections: assembledCourse.sections } },
       })
       expect(published.contextSnapshot).not.toHaveProperty('reviewPolicy')
       expect(await read(queued.generationRunId)).toEqual(failed)
@@ -865,6 +895,7 @@ describe('M7 course learning package persistence', () => {
     ['damaged budget', 0, 'COURSE_GENERATION_REQUEST_INVALID'],
     ['unknown usage', 1, 'MODEL_USAGE_UNKNOWN'],
     ['truncated draft', 1, 'MODEL_OUTPUT_INVALID'],
+    ['missing explanatory text', 1, 'MODEL_OUTPUT_INVALID'],
     ['no review budget', 1, 'MODEL_BUDGET_EXCEEDED'],
     ['bad evidence', 2, 'MODEL_OUTPUT_INVALID'],
     ['review unavailable', 2, 'MODEL_UPSTREAM_ERROR'],
@@ -902,7 +933,16 @@ describe('M7 course learning package persistence', () => {
       const invoke = vi
         .fn()
         .mockResolvedValueOnce({
-          parsed: draft,
+          parsed:
+            mode === 'missing explanatory text'
+              ? {
+                  ...compactDraft,
+                  sections: Array(3).fill({
+                    title: 'Only hints',
+                    blocks: [{ type: 'hint', text: 'hint' }],
+                  }),
+                }
+              : compactDraft,
           raw:
             mode === 'unknown usage'
               ? {}
@@ -966,7 +1006,12 @@ describe('M7 course learning package persistence', () => {
         courseVersion: null,
         course: { status: 'FAILED' },
       })
-      if (mode === 'bad repair' || mode === 'still blocking' || mode === 'archive during recheck')
+      if (
+        mode === 'missing explanatory text' ||
+        mode === 'bad repair' ||
+        mode === 'still blocking' ||
+        mode === 'archive during recheck'
+      )
         expect(run.modelAccounting).toMatchObject({
           usageComplete: true,
           usage: { totalTokens: count * 150 },
@@ -989,7 +1034,7 @@ describe('M7 course learning package persistence', () => {
         })
         const retryModel = vi
           .fn()
-          .mockResolvedValueOnce({ parsed: continuousCourse, raw })
+          .mockResolvedValueOnce({ parsed: compactCourse, raw })
           .mockResolvedValueOnce({ parsed: { issues: [] }, raw })
         expect(await reviewedWorker(retryModel).process(retry)).toMatchObject({
           status: 'SUCCEEDED',
