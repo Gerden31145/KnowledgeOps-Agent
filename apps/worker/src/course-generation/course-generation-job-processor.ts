@@ -42,23 +42,27 @@ export class CourseGenerationJobProcessor {
   ) {}
 
   private async prepareCandidate(
-    { request, budget }: ClaimedCourseGenerationRun,
+    { request, budget, reviewPolicy }: ClaimedCourseGenerationRun,
     ledger: CourseCallLedger,
     signal?: AbortSignal,
   ) {
     const quality = this.quality
-    if (budget.maxCalls !== 1 && !quality) throw new CourseCallError('MODEL_CONFIGURATION_ERROR')
+    if (budget.maxCalls !== 1 && (!quality || !reviewPolicy))
+      throw new CourseCallError('MODEL_CONFIGURATION_ERROR')
     const draft = await ledger.call(
       'DRAFT',
       (options) => generateCourseCandidate(this.generator, request, options),
       signal,
     )
-    if (!quality || budget.maxCalls === 1) return draft
+    if (!quality || !reviewPolicy || budget.maxCalls === 1) return draft
 
     const review = await ledger.call(
       'REVIEW',
       async (options) => {
-        const report = await quality.reviewer.review(request, draft, options)
+        const report = await quality.reviewer.review(request, draft, {
+          ...options,
+          reviewVersion: reviewPolicy.review,
+        })
         options.onReview(report.needsRepair)
         return report
       },
@@ -74,7 +78,10 @@ export class CourseGenerationJobProcessor {
     await ledger.call(
       'RECHECK',
       async (options) => {
-        const report = await quality.reviewer.review(request, repaired, options)
+        const report = await quality.reviewer.review(request, repaired, {
+          ...options,
+          reviewVersion: reviewPolicy.review,
+        })
         options.onReview(report.needsRepair)
         if (report.needsRepair) throw new CourseCallError('COURSE_REVIEW_REJECTED')
       },

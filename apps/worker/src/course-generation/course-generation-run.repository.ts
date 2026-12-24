@@ -6,6 +6,7 @@ import {
   singleCourseBudget,
   type CourseBudget,
   type CourseGenerationRequest,
+  type CourseReviewPolicy,
   type CourseOutputDiagnostic,
 } from '@knowledgeops/agent-core'
 import {
@@ -31,6 +32,7 @@ const queuedAccounting = z.strictObject({
 
 export interface ClaimedCourseGenerationRun {
   budget: CourseBudget
+  reviewPolicy?: CourseReviewPolicy
   deadlineAt: Date
   expectedVersion: number
   generationRunId: string
@@ -141,6 +143,7 @@ export class CourseGenerationRunRepository {
 
     let request: CourseGenerationRequest
     let budget: CourseBudget
+    let reviewPolicy: CourseReviewPolicy | undefined
     try {
       const pricing = readModelPricing(run.pricingSnapshot)
       budget =
@@ -153,7 +156,8 @@ export class CourseGenerationRunRepository {
       if (frozen && frozen.course.taskId !== run.course.task.id)
         throw new Error('Course snapshot belongs to a different task')
       // A missing ledger must never downgrade an opted-in Run to draft-only.
-      if (frozen?.reviewPolicy ? budget.maxCalls !== 4 || !pricing : budget.maxCalls !== 1)
+      reviewPolicy = frozen?.reviewPolicy
+      if (reviewPolicy ? budget.maxCalls !== 4 || !pricing : budget.maxCalls !== 1)
         throw new Error('Inconsistent course review policy and budget')
       request = courseGenerationRequestSchema.parse({
         generationRunId: run.id,
@@ -236,6 +240,7 @@ export class CourseGenerationRunRepository {
       status: 'CLAIMED',
       run: {
         budget,
+        ...(reviewPolicy ? { reviewPolicy } : {}),
         deadlineAt: run.deadlineAt,
         expectedVersion: run.version + 1,
         generationRunId: run.id,

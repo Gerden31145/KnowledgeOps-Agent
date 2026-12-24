@@ -168,6 +168,7 @@ try {
     assert.equal(run.status, 'SUCCEEDED', run.errorCode ?? run.status)
     assert.equal(run.course.status, 'READY')
     if (action === 'reviewed-course') {
+      assert.equal(run.contextSnapshot.reviewPolicy.review, 'course-review-v2')
       assert.equal(run.modelAccounting.budget.maxCalls, 4)
       assert.deepEqual(
         run.modelAccounting.attempts.map((a) => a.node),

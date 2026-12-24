@@ -156,7 +156,10 @@ export function createModelServer() {
           )
         )
           throw new Error('Expected only the selected lesson material')
-      } else if (data.course && data.context?.scenario !== plan.scenarios[0].description)
+      } else if (
+        data.course &&
+        (data.context?.scenario?.text ?? data.context?.scenario) !== plan.scenarios[0].description
+      )
         throw new Error('Expected a frozen course context')
       else if (data.course && (input.max_tokens ?? input.max_completion_tokens) !== 16_384)
         throw new Error('Missing course output allowance')
@@ -217,13 +220,16 @@ function reviewOrRepair({ draft, issues }) {
       ],
     }
   }
-  if (first.prompt === repairedPrompt) return { issues: [] }
+  const prompt = first.prompt.text ?? first.prompt
+  if (prompt === repairedPrompt) return { issues: [] }
   return {
     issues: [
       {
         category: 'EXERCISE',
         severity: 'BLOCKING',
-        evidence: { path: 'draft.exercises.multipleChoice.0.prompt', quote: first.prompt },
+        evidence: first.prompt.ref
+          ? { ref: first.prompt.ref, quote: prompt }
+          : { path: 'draft.exercises.multipleChoice.0.prompt', quote: prompt },
         basis: null,
         impact: 'A placeholder cannot test image building.',
         repairGoal: 'Ask about the build command.',

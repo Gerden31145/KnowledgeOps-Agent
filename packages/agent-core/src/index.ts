@@ -50,6 +50,7 @@ export {
   COMPACT_COURSE_VERSIONS,
   requiresCourseContext,
   COURSE_REVIEW_POLICY,
+  type CourseReviewPolicy,
   MAX_PREVIOUS_COURSES,
   MAX_EXAMPLE_LENGTH,
   MAX_TOTAL_EXAMPLE_LENGTH,

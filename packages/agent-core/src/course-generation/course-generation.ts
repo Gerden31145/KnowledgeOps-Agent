@@ -142,20 +142,21 @@ const baseRequestSchema = z
   .strict()
 
 export const COURSE_REVIEW_POLICY = {
-  review: 'course-review-v1',
+  review: 'course-review-v2',
   repair: 'course-repair-v1',
 } as const
+
+const reviewPolicySchema = z.strictObject({
+  review: z.enum(['course-review-v1', COURSE_REVIEW_POLICY.review]),
+  repair: z.literal(COURSE_REVIEW_POLICY.repair),
+})
+export type CourseReviewPolicy = z.infer<typeof reviewPolicySchema>
 
 export const courseContextSnapshotSchema = baseRequestSchema
   .pick({ goal: true, course: true })
   .extend({
     context: courseContextSchema,
-    reviewPolicy: z
-      .strictObject({
-        review: z.literal(COURSE_REVIEW_POLICY.review),
-        repair: z.literal(COURSE_REVIEW_POLICY.repair),
-      })
-      .optional(),
+    reviewPolicy: reviewPolicySchema.optional(),
   })
 
 export const courseGenerationRequestSchema = baseRequestSchema
@@ -234,6 +235,7 @@ const courseFields = new Set([
   'evidence',
   'basis',
   'path',
+  'ref',
   'quote',
   'impact',
   'repairGoal',

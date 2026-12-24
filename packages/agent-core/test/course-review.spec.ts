@@ -27,7 +27,12 @@ function offline(parsed: unknown, method: 'jsonMode' | 'jsonSchema' = 'jsonMode'
     { apiKey: 'offline', structuredOutputMethod: method },
     factory,
   )
-  const options = { onUsage: vi.fn(), maxOutputTokens: 2048, signal: new AbortController().signal }
+  const options = {
+    reviewVersion: 'course-review-v1' as const,
+    onUsage: vi.fn(),
+    maxOutputTokens: 2048,
+    signal: new AbortController().signal,
+  }
   const repairer = new LangChainCourseRepairer(
     { apiKey: 'offline', structuredOutputMethod: method },
     factory,
@@ -181,6 +186,132 @@ describe('Q03 定向修正', () => {
       raw,
     })
     await expect(run()).rejects.toMatchObject({ name: 'InvalidCourseGenerationOutputError' })
+  })
+})
+
+describe('Q06 按本次审核输入定位引文', () => {
+  const ref = (ref: string, quote: string) => ({ ref, quote })
+  const numbered = { reviewVersion: 'course-review-v2' } as const
+  const conflict = {
+    ...history,
+    evidence: ref('S02', history.evidence.quote),
+    basis: ref('P02', history.basis!.quote),
+  }
+
+  it.each(['jsonMode', 'jsonSchema'] as const)(
+    'N2 追问参考答案与单条评分点分别可定位 %s',
+    async (method) => {
+      const draft = structuredClone(searchDraft)
+      const followUp = draft.exercises.followUp
+      followUp.prompt = '如何判断下单失败后是否需要继续重试？'
+      followUp.rubric = ['区分超时与业务失败', '说明业务失败或重试耗尽时应停止并反馈用户']
+      followUp.referenceAnswer = '收到 409 或 422 时继续重试，直到重试次数耗尽。'
+      const problem = {
+        ...code,
+        evidence: ref('F04', '409 或 422 时继续重试'),
+        basis: ref('F03', '业务失败或重试耗尽时应停止'),
+        impact: '参考答案让学生重试业务失败，与评分点冲突。',
+        repairGoal: '业务失败时停止重试。',
+      }
+      const { reviewer, invoke, options } = offline({ issues: [problem] }, method)
+      const result = await reviewer.review(searchRequest, draft, { ...options, ...numbered })
+      const [[system, human]] = invoke.mock.calls[0]!
+      expect(system.content).toContain('Never invent refs')
+      expect(system.content).not.toContain('zero-based')
+      const input = JSON.parse(human.content)
+      expect(input.draft.exercises.followUp).toEqual({
+        id: followUp.id,
+        knowledgePointIds: followUp.knowledgePointIds,
+        prompt: { ref: 'F01', text: followUp.prompt },
+        rubric: [
+          { ref: 'F02', text: followUp.rubric[0] },
+          { ref: 'F03', text: followUp.rubric[1] },
+        ],
+        referenceAnswer: { ref: 'F04', text: followUp.referenceAnswer },
+      })
+      expect(input.draft.sections[1].blocks[1]).toMatchObject({
+        id: 'latest',
+        language: 'javascript',
+        code: { ref: 'C01' },
+      })
+      expect(input).not.toHaveProperty('model')
+      expect(result).toEqual({
+        needsRepair: true,
+        issues: [
+          {
+            ...problem,
+            evidence: {
+              path: 'draft.exercises.followUp.referenceAnswer',
+              quote: problem.evidence.quote,
+            },
+            basis: { path: 'draft.exercises.followUp.rubric.1', quote: problem.basis.quote },
+          },
+        ],
+      })
+      expect(options.onUsage).toHaveBeenCalledExactlyOnceWith(usage)
+    },
+  )
+
+  it('前课摘要可作依据，换稿后同号旧引文失效，建议不能触发修正', async () => {
+    const { reviewer, invoke, options } = offline({ issues: [conflict] })
+    const review = (draft: typeof searchDraft) =>
+      reviewer.review(searchRequest, draft, { ...options, ...numbered })
+    await expect(review(wrongHistory)).resolves.toEqual({ issues: [history], needsRepair: true })
+    await expect(review(searchDraft)).rejects.toMatchObject({ code: 'MODEL_OUTPUT_INVALID', usage })
+    invoke.mockResolvedValue({
+      parsed: {
+        issues: [{ ...style, severity: 'BLOCKING', evidence: ref('S05', style.evidence.quote) }],
+      },
+      raw,
+    })
+    await expect(review(searchDraft)).resolves.toEqual({ issues: [style], needsRepair: false })
+    expect(options.onUsage).toHaveBeenCalledTimes(3)
+  })
+
+  it.each([
+    ['不存在的编号', { evidence: ref('S99', history.evidence.quote) }],
+    ['冒充另一条原文', { evidence: ref('S01', history.evidence.quote) }],
+    ['伪造的引文', { evidence: ref('S02', '停止输入 900ms') }],
+    ['附带自选路径', { evidence: { ...conflict.evidence, path: 'draft.sections.0.title' } }],
+    ['旧版路径', { evidence: history.evidence }],
+    ['将前课当作修改目标', { evidence: conflict.basis, basis: ref('P01', '防抖') }],
+    ['将本课当作前课', { basis: ref('S01', '防抖') }],
+    ['将前课当作课内矛盾依据', { category: 'CONTRADICTION' }],
+    ['引用自身', { category: 'CONTRADICTION', basis: conflict.evidence }],
+    ['将正文当作练习', { category: 'EXERCISE' }],
+    ['漏掉依据', { basis: null }],
+  ])('拒绝%s，整份报告无效且保留用量', async (_, invalid) => {
+    const { reviewer, options } = offline({ issues: [conflict, { ...conflict, ...invalid }] })
+    await expect(
+      reviewer.review(searchRequest, wrongHistory, { ...options, ...numbered }),
+    ).rejects.toMatchObject({
+      code: 'MODEL_OUTPUT_INVALID',
+      usage,
+    })
+  })
+
+  it('答案键只能引用完整选项编号', async () => {
+    const draft = structuredClone(searchDraft)
+    const question = draft.exercises.multipleChoice[0]!
+    question.correctOptionId = question.options[1]!.id = 'option-b'
+    const { reviewer, invoke } = offline({
+      issues: [{ ...exercise, evidence: ref('Q06', 'b'), basis: null }],
+    })
+    await expect(reviewer.review(searchRequest, draft, numbered)).rejects.toMatchObject({
+      code: 'MODEL_OUTPUT_INVALID',
+      usage,
+    })
+    invoke.mockResolvedValue({
+      parsed: { issues: [{ ...exercise, evidence: ref('Q06', 'option-b'), basis: null }] },
+      raw,
+    })
+    await expect(reviewer.review(searchRequest, draft, numbered)).resolves.toMatchObject({
+      issues: [
+        {
+          evidence: { path: 'draft.exercises.multipleChoice.0.correctOptionId', quote: 'option-b' },
+        },
+      ],
+    })
   })
 })
 

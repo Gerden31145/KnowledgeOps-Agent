@@ -655,7 +655,7 @@ describe('M7 course learning package persistence', () => {
   const issue = {
     category: 'EXERCISE',
     severity: 'BLOCKING',
-    evidence: { path: 'draft.exercises.multipleChoice.0.prompt', quote: 'AbortController' },
+    evidence: { ref: 'Q01', quote: 'AbortController' },
     basis: null,
     impact: '取消 API 超出本课范围',
     repairGoal: '改考事件循环',
@@ -678,6 +678,50 @@ describe('M7 course learning package persistence', () => {
       },
     )
   }
+
+  function readReviewInput(content: string) {
+    return JSON.parse(content, (_, value) => (value?.ref ? value.text : value))
+  }
+
+  it('Q06 keeps the frozen v1 contract for both reviews of a queued Run', async () => {
+    const { plan, userId } = await createCoursePlan()
+    try {
+      const { readyTaskIds } = await reviewedPlans.confirmPlan(plan.id, userId)
+      const job = await reviewedRequests.request(readyTaskIds[0]!, userId)
+      const where = { id: job.generationRunId }
+      const run = await database.courseGenerationRun.findUniqueOrThrow({ where })
+      const snapshot = courseContextSnapshotSchema.parse(run.contextSnapshot)
+      expect(snapshot.reviewPolicy).toEqual({
+        review: 'course-review-v2',
+        repair: 'course-repair-v1',
+      })
+      await database.courseGenerationRun.update({
+        where,
+        data: {
+          contextSnapshot: {
+            ...snapshot,
+            reviewPolicy: { review: 'course-review-v1', repair: 'course-repair-v1' },
+          },
+        },
+      })
+      const legacy = {
+        ...issue,
+        evidence: { path: 'draft.exercises.multipleChoice.0.prompt', quote: 'AbortController' },
+      }
+      const invoke = vi
+        .fn()
+        .mockResolvedValueOnce({ parsed: compactDraft, raw })
+        .mockResolvedValueOnce({ parsed: { issues: [legacy] }, raw })
+        .mockResolvedValueOnce({ parsed: patch, raw })
+        .mockResolvedValueOnce({ parsed: { issues: [] }, raw })
+      expect(await reviewedWorker(invoke).process(job)).toMatchObject({ status: 'SUCCEEDED' })
+      expect(invoke).toHaveBeenCalledTimes(4)
+      expect(JSON.parse(invoke.mock.calls[1]![0][1].content).draft).toEqual(draft)
+      expect(JSON.parse(invoke.mock.calls[3]![0][1].content).draft).toEqual(assembledCourse)
+    } finally {
+      await database.user.delete({ where: { id: userId } })
+    }
+  })
 
   it.each(['pass', 'style', 'repair', 'over budget after approval'])(
     'Q03 publishes only the reviewed package once on %s',
@@ -717,7 +761,7 @@ describe('M7 course learning package persistence', () => {
                   : {
                       ...issue,
                       category: 'STYLE',
-                      evidence: { path: 'draft.sections.0.title', quote: '调用栈' },
+                      evidence: { ref: 'S01', quote: '调用栈' },
                     },
               ]
         const duplicate = vi.fn()
@@ -760,7 +804,21 @@ describe('M7 course learning package persistence', () => {
         const count = repair ? 4 : 2
         expect(invoke).toHaveBeenCalledTimes(count)
         const lastInput = JSON.parse(invoke.mock.calls[count - 1]![0][1].content)
-        expect(lastInput.draft).toEqual(assembledCourse)
+        expect(lastInput.draft.exercises.multipleChoice[0].prompt).toEqual({
+          ref: 'Q01',
+          text: question.prompt,
+        })
+        expect(readReviewInput(invoke.mock.calls[count - 1]![0][1].content).draft).toEqual(
+          assembledCourse,
+        )
+        if (repair) {
+          const repairInput = JSON.parse(invoke.mock.calls[2]![0][1].content)
+          expect(repairInput.issues[0].evidence).toEqual({
+            path: 'draft.exercises.multipleChoice.0.prompt',
+            quote: 'AbortController',
+          })
+          expect(repairInput.draft).toEqual(draft)
+        }
         expect(lastInput).not.toHaveProperty('issues')
         const run = await read()
         expect(run.course.versions).toHaveLength(1)
@@ -815,7 +873,8 @@ describe('M7 course learning package persistence', () => {
         const reviewed = plans === reviewedPlans
         const calls = reviewed ? 4 : 1
         expect(invoke).toHaveBeenCalledTimes(calls)
-        if (reviewed) expect(JSON.parse(invoke.mock.calls[1]![0][1].content).draft).toEqual(draft)
+        if (reviewed)
+          expect(readReviewInput(invoke.mock.calls[1]![0][1].content).draft).toEqual(draft)
         const run = await database.courseGenerationRun.findUniqueOrThrow({
           where: { id: job.generationRunId },
           include: { courseVersion: { include: { exerciseSet: true } } },
@@ -901,6 +960,7 @@ describe('M7 course learning package persistence', () => {
     ['review unavailable', 2, 'MODEL_UPSTREAM_ERROR'],
     ['bad repair', 3, 'MODEL_OUTPUT_INVALID'],
     ['no recheck budget', 3, 'MODEL_BUDGET_EXCEEDED'],
+    ['stale recheck quote', 4, 'MODEL_OUTPUT_INVALID'],
     ['still blocking', 4, 'COURSE_REVIEW_REJECTED'],
     ['archive during recheck', 4, 'COURSE_GENERATION_REQUEST_INVALID'],
     ['late recheck', 4, 'RUN_DEADLINE_EXCEEDED'],
@@ -986,7 +1046,9 @@ describe('M7 course learning package persistence', () => {
               issues:
                 mode === 'still blocking'
                   ? [{ ...issue, evidence: { ...issue.evidence, quote: '事件循环' } }]
-                  : [],
+                  : mode === 'stale recheck quote'
+                    ? [issue]
+                    : [],
             },
             raw,
           }
@@ -1008,6 +1070,8 @@ describe('M7 course learning package persistence', () => {
       })
       if (
         mode === 'missing explanatory text' ||
+        mode === 'bad evidence' ||
+        mode === 'stale recheck quote' ||
         mode === 'bad repair' ||
         mode === 'still blocking' ||
         mode === 'archive during recheck'
