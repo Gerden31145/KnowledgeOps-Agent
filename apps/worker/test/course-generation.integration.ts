@@ -761,6 +761,106 @@ describe('M7 course learning package persistence', () => {
     },
   )
 
+  it('Q04 compares the same out-of-scope question with and without review', async () => {
+    const baseline = new PlanLifecycleRepository(
+      database,
+      undefined,
+      300_000,
+      'test',
+      CURRENT_MODELS,
+      true,
+    )
+    for (const plans of [baseline, reviewedPlans]) {
+      const { plan, userId } = await createCoursePlan()
+      try {
+        const { readyTaskIds } = await plans.confirmPlan(plan.id, userId)
+        const job = await continuousRequests.request(readyTaskIds[0]!, userId)
+        const invoke = vi
+          .fn()
+          .mockResolvedValueOnce({ parsed: structuredClone(draft), raw })
+          .mockResolvedValueOnce({ parsed: { issues: [issue] }, raw })
+          .mockResolvedValueOnce({ parsed: patch, raw })
+          .mockResolvedValueOnce({ parsed: { issues: [] }, raw })
+        expect(await reviewedWorker(invoke).process(job)).toMatchObject({ status: 'SUCCEEDED' })
+        const reviewed = plans === reviewedPlans
+        const calls = reviewed ? 4 : 1
+        expect(invoke).toHaveBeenCalledTimes(calls)
+        if (reviewed) expect(JSON.parse(invoke.mock.calls[1]![0][1].content).draft).toEqual(draft)
+        const run = await database.courseGenerationRun.findUniqueOrThrow({
+          where: { id: job.generationRunId },
+          include: { courseVersion: { include: { exerciseSet: true } } },
+        })
+        expect(run.courseVersion?.exerciseSet?.body).toEqual(
+          reviewed ? continuousCourse.exercises : draft.exercises,
+        )
+        expect(run.modelAccounting).toMatchObject({
+          usage: { totalTokens: 150 * calls },
+          costMicrounits: 400 * calls,
+          usageComplete: true,
+        })
+      } finally {
+        await database.user.delete({ where: { id: userId } })
+      }
+    }
+  })
+
+  it('Q04 keeps queued review mandatory and uses the disabled flag only on a new retry', async () => {
+    const { plan, userId } = await createCoursePlan()
+    try {
+      const { readyTaskIds } = await reviewedPlans.confirmPlan(plan.id, userId)
+      const taskId = readyTaskIds[0]!
+      const queued = await reviewedRequests.request(taskId, userId)
+      const disabled = new CourseGenerationRepository(
+        database,
+        300_000,
+        undefined,
+        CURRENT_MODELS,
+        true,
+        false,
+      )
+      expect(await disabled.request(taskId, userId)).toEqual(queued)
+      const invoke = vi
+        .fn()
+        .mockResolvedValueOnce({ parsed: draft, raw })
+        .mockRejectedValueOnce(new Error('review unavailable'))
+        .mockResolvedValueOnce({ parsed: continuousCourse, raw })
+      const worker = reviewedWorker(invoke)
+      const read = (id: string) =>
+        database.courseGenerationRun.findUniqueOrThrow({
+          where: { id },
+          include: { courseVersion: true },
+        })
+      expect(await worker.process(queued)).toMatchObject({ status: 'FAILED' })
+      const failed = await read(queued.generationRunId)
+      expect(failed).toMatchObject({
+        status: 'FAILED',
+        errorCode: 'MODEL_UPSTREAM_ERROR',
+        courseVersion: null,
+        contextSnapshot: { reviewPolicy: COURSE_REVIEW_POLICY },
+        modelAccounting: {
+          budget: { maxCalls: 4 },
+          attempts: [{ node: 'DRAFT' }, { node: 'REVIEW' }],
+        },
+      })
+      const retry = await disabled.request(taskId, userId, queued.generationRunId)
+      expect(retry.generationRunId).not.toBe(queued.generationRunId)
+      expect(await worker.process(queued)).toMatchObject({ status: 'SKIPPED', reason: 'TERMINAL' })
+      expect(await worker.process(retry)).toMatchObject({ status: 'SUCCEEDED' })
+      const published = await read(retry.generationRunId)
+      expect(published).toMatchObject({
+        retryOfRunId: queued.generationRunId,
+        ...CONTINUOUS_COURSE_VERSIONS,
+        modelAccounting: { budget: { maxCalls: 1 }, attempts: [{ node: 'DRAFT' }] },
+        courseVersion: { content: { sections: continuousCourse.sections } },
+      })
+      expect(published.contextSnapshot).not.toHaveProperty('reviewPolicy')
+      expect(await read(queued.generationRunId)).toEqual(failed)
+      expect(invoke).toHaveBeenCalledTimes(3)
+    } finally {
+      await database.user.delete({ where: { id: userId } })
+    }
+  })
+
   it.each([
     ['damaged budget', 0, 'COURSE_GENERATION_REQUEST_INVALID'],
     ['unknown usage', 1, 'MODEL_USAGE_UNKNOWN'],

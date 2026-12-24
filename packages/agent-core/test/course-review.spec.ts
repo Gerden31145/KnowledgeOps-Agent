@@ -128,6 +128,13 @@ describe('Q03 定向修正', () => {
     expect(options.onUsage).toHaveBeenCalledExactlyOnceWith(usage)
   })
 
+  it('Q04 仅改题目时 sections 返回 null 而非空数组，拒绝补丁并保留用量', async () => {
+    const { repairer, options } = offline({ ...patch, sections: null })
+    await expect(
+      repairer.repair(searchRequest, beyondScope, report, options),
+    ).rejects.toMatchObject({ code: 'MODEL_OUTPUT_INVALID', usage })
+  })
+
   it.each(['stop', 'length'])('适配层拒绝无效答案或截断回包，异常携带用量 %s', async (reason) => {
     const { repairer, options, invoke } = offline(null)
     const parsed =
@@ -195,6 +202,15 @@ describe('Q02 固定初稿，模拟审核回包', () => {
     expect(invoke).toHaveBeenCalledOnce()
     expect(options.onUsage).toHaveBeenCalledExactlyOnceWith(usage)
     expect(draft).toEqual(original)
+  })
+
+  it('Q04 跨课引文正确但标记为课内矛盾时，审核仍会失败', async () => {
+    const { reviewer, options } = offline({ issues: [{ ...history, category: 'CONTRADICTION' }] })
+    await expect(reviewer.review(searchRequest, wrongHistory, options)).rejects.toMatchObject({
+      code: 'MODEL_OUTPUT_INVALID',
+      message: 'Invalid course review evidence',
+      usage,
+    })
   })
 
   it('措辞被标为严重也不会要求改写', async () => {
@@ -283,6 +299,16 @@ describe('Q02 固定初稿，模拟审核回包', () => {
       },
     ],
     ['题目定位到正文', { ...exercise, evidence: code.evidence }],
+    [
+      'Q04 引用评分点数组而未定位具体条目',
+      {
+        ...style,
+        basis: {
+          path: 'draft.exercises.followUp.rubric',
+          quote: searchDraft.exercises.followUp.rubric[0],
+        },
+      },
+    ],
     ['引用内部 ID', { ...style, evidence: { path: 'draft.sections.0.id', quote: 'race' } }],
     ['只有空白影响', { ...style, impact: ' ' }],
     ['越权要求发布', { ...style, publish: true }],
@@ -299,6 +325,10 @@ describe('Q02 固定初稿，模拟审核回包', () => {
     null,
     { score: 100 },
     { issues: [], needsRepair: false },
+    // Q04 观察到的审核格式错误，用合成内容复现。
+    { issues: [{ ...style, basis: undefined }], basis: null, category_placeholder: null },
+    { issues: [style], severity_note: 'duplicate removed' },
+    { issues: [style, { ...style, basis: undefined }] },
     { issues: Array(9).fill(style) },
   ])('无效审核结果 %# 不视为通过', async (parsed) => {
     const { reviewer, options } = offline(parsed)
