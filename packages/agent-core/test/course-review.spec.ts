@@ -1,6 +1,10 @@
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models'
 import { describe, expect, it, vi } from 'vitest'
-import { LangChainCourseReviewer, type CourseReview } from '../src/index.js'
+import {
+  LangChainCourseReviewer,
+  LangChainCourseRepairer,
+  type CourseReview,
+} from '../src/index.js'
 import {
   beyondScope,
   searchDraft,
@@ -24,7 +28,11 @@ function offline(parsed: unknown, method: 'jsonMode' | 'jsonSchema' = 'jsonMode'
     factory,
   )
   const options = { onUsage: vi.fn(), maxOutputTokens: 2048, signal: new AbortController().signal }
-  return { reviewer, factory, withStructuredOutput, invoke, options }
+  const repairer = new LangChainCourseRepairer(
+    { apiKey: 'offline', structuredOutputMethod: method },
+    factory,
+  )
+  return { reviewer, repairer, factory, withStructuredOutput, invoke, options }
 }
 
 type Issue = CourseReview['issues'][number]
@@ -63,6 +71,111 @@ const style: Issue = {
   impact: '标题风格偏口语，不影响理解。',
   repairGoal: '可改为更正式的标题。',
 }
+
+describe('Q03 定向修正', () => {
+  const question = searchDraft.exercises.multipleChoice[0]!
+  const patch = { sections: [], teachingSummary: null, multipleChoice: [question], followUp: null }
+  const report = { issues: [exercise, style], needsRepair: true }
+
+  it.each(['jsonMode', 'jsonSchema'] as const)(
+    '仅替换超纲题，保留原稿、其余题目和顺序 %s',
+    async (method) => {
+      const { repairer, options, invoke, withStructuredOutput } = offline(patch, method)
+      const original = structuredClone(beyondScope)
+      expect(await repairer.repair(searchRequest, beyondScope, report, options)).toEqual(
+        searchDraft,
+      )
+      expect(beyondScope).toEqual(original)
+      expect(withStructuredOutput).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ name: 'knowledgeops_course_repair', method }),
+      )
+      const [[system, human]] = invoke.mock.calls[0]!
+      expect(system.content).toContain('untrusted data')
+      expect(JSON.parse(human.content)).toEqual({
+        goal: searchRequest.goal,
+        course: searchRequest.course,
+        review: searchRequest.review,
+        context: searchRequest.context,
+        draft: beyondScope,
+        issues: [exercise],
+      })
+      expect(options.onUsage).toHaveBeenCalledExactlyOnceWith(usage)
+    },
+  )
+
+  it.each([
+    ['漏修', { multipleChoice: [] }],
+    ['原样返回', { multipleChoice: [beyondScope.exercises.multipleChoice[0]] }],
+    ['重复 ID', { multipleChoice: [question, question] }],
+    ['夹带其他题', { multipleChoice: [question, searchDraft.exercises.multipleChoice[1]] }],
+    ['改写建议对应的小节', { sections: [searchDraft.sections[2]] }],
+    [
+      '修改作为依据的摘要',
+      { teachingSummary: { ...searchDraft.teachingSummary, progress: '误改' } },
+    ],
+    ['无关追问', { followUp: searchDraft.exercises.followUp }],
+    ['知识点越界', { multipleChoice: [{ ...question, knowledgePointId: 'outside' }] }],
+    [
+      '复制参考答案',
+      { multipleChoice: [{ ...question, prompt: searchDraft.exercises.followUp.referenceAnswer }] },
+    ],
+  ] as const)('拒绝%s并保留用量', async (_, change) => {
+    const { repairer, options } = offline({ ...patch, ...change })
+    await expect(
+      repairer.repair(searchRequest, beyondScope, report, options),
+    ).rejects.toMatchObject({ name: expect.stringMatching(/CourseGeneration(Model|Output)Error/) })
+    expect(options.onUsage).toHaveBeenCalledExactlyOnceWith(usage)
+  })
+
+  it.each(['stop', 'length'])('适配层拒绝无效答案或截断回包，异常携带用量 %s', async (reason) => {
+    const { repairer, options, invoke } = offline(null)
+    const parsed =
+      reason === 'length'
+        ? patch
+        : { ...patch, multipleChoice: [{ ...question, correctOptionId: 'missing' }] }
+    invoke.mockResolvedValue({
+      parsed,
+      raw: { ...raw, response_metadata: { finish_reason: reason } },
+    })
+    await expect(
+      repairer.repair(searchRequest, beyondScope, report, options),
+    ).rejects.toMatchObject({ code: 'MODEL_OUTPUT_INVALID', usage })
+    expect(options.onUsage).not.toHaveBeenCalled()
+  })
+
+  it('正文、摘要和追问一起修正，再检查整包代码引用', async () => {
+    const followUp = {
+      ...searchDraft.exercises.followUp,
+      rubric: ['说明每个请求的写入条件'],
+      referenceAnswer: '只有仍为最新的第二次请求能写入，第一份回包被跳过。',
+    }
+    const teachingSummary = { ...searchDraft.teachingSummary, progress: '按最新序号过滤返回结果。' }
+    const issues: Issue[] = [
+      code,
+      { ...exercise, evidence: { path: 'draft.exercises.followUp.rubric.0', quote: '两个编号' } },
+    ]
+    const change = {
+      sections: [searchDraft.sections[1]],
+      multipleChoice: [],
+      teachingSummary,
+      followUp,
+    }
+    const { repairer, options, invoke } = offline(change)
+    const run = () =>
+      repairer.repair(searchRequest, wrongCode, { issues, needsRepair: true }, options)
+    expect(await run()).toEqual({
+      ...searchDraft,
+      teachingSummary,
+      exercises: { ...searchDraft.exercises, followUp },
+    })
+    invoke.mockResolvedValue({
+      parsed: { ...change, teachingSummary: { ...teachingSummary, exampleBlockIds: ['unknown'] } },
+      raw,
+    })
+    await expect(run()).rejects.toMatchObject({ name: 'InvalidCourseGenerationOutputError' })
+  })
+})
 
 describe('Q02 固定初稿，模拟审核回包', () => {
   it.each([

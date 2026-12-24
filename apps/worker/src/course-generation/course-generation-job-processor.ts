@@ -3,6 +3,8 @@ import {
   InvalidCourseGenerationOutputError,
   generateCourseCandidate,
   type CourseGenerationPort,
+  type LangChainCourseReviewer,
+  type LangChainCourseRepairer,
 } from '@knowledgeops/agent-core'
 import {
   isPlanGenerationRunTerminalState,
@@ -11,7 +13,10 @@ import {
 } from '@knowledgeops/contracts'
 
 import { CourseCallError, CourseCallLedger, courseErrorCode } from './course-call-ledger.js'
-import { CourseGenerationRunRepository } from './course-generation-run.repository.js'
+import {
+  CourseGenerationRunRepository,
+  type ClaimedCourseGenerationRun,
+} from './course-generation-run.repository.js'
 import { FinalizeCourseGenerationRun } from './finalize-course-generation-run.js'
 
 export type CourseGenerationJobResult =
@@ -29,8 +34,54 @@ export class CourseGenerationJobProcessor {
     private readonly repository: CourseGenerationRunRepository,
     private readonly generator: CourseGenerationPort,
     private readonly finalizer: FinalizeCourseGenerationRun,
+    private readonly quality?: {
+      reviewer: Pick<LangChainCourseReviewer, 'review'>
+      repairer: Pick<LangChainCourseRepairer, 'repair'>
+    },
     private readonly clock: () => Date = () => new Date(),
   ) {}
+
+  private async prepareCandidate(
+    { request, budget }: ClaimedCourseGenerationRun,
+    ledger: CourseCallLedger,
+    signal?: AbortSignal,
+  ) {
+    const quality = this.quality
+    if (budget.maxCalls !== 1 && !quality) throw new CourseCallError('MODEL_CONFIGURATION_ERROR')
+    const draft = await ledger.call(
+      'DRAFT',
+      (options) => generateCourseCandidate(this.generator, request, options),
+      signal,
+    )
+    if (!quality || budget.maxCalls === 1) return draft
+
+    const review = await ledger.call(
+      'REVIEW',
+      async (options) => {
+        const report = await quality.reviewer.review(request, draft, options)
+        options.onReview(report.needsRepair)
+        return report
+      },
+      signal,
+    )
+    if (!review.needsRepair) return draft
+
+    const repaired = await ledger.call(
+      'REPAIR',
+      (options) => quality.repairer.repair(request, draft, review, options),
+      signal,
+    )
+    await ledger.call(
+      'RECHECK',
+      async (options) => {
+        const report = await quality.reviewer.review(request, repaired, options)
+        options.onReview(report.needsRepair)
+        if (report.needsRepair) throw new CourseCallError('COURSE_REVIEW_REJECTED')
+      },
+      signal,
+    )
+    return repaired
+  }
 
   async process(
     payload: CourseGenerationRequestedEventPayload,
@@ -51,11 +102,8 @@ export class CourseGenerationJobProcessor {
       this.clock,
     )
     try {
-      const candidate = await ledger.call(
-        'DRAFT',
-        (options) => generateCourseCandidate(this.generator, claimed.run.request, options),
-        signal,
-      )
+      const candidate = await this.prepareCandidate(claimed.run, ledger, signal)
+      if (signal?.aborted) throw new CourseCallError('MODEL_ABORTED')
       const finishedAt = this.clock()
       if (finishedAt >= claimed.run.deadlineAt) throw new CourseCallError('RUN_DEADLINE_EXCEEDED')
       const finalized = await this.finalizer.execute({

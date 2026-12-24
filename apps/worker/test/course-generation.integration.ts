@@ -1,4 +1,8 @@
 import {
+  COURSE_REVIEW_POLICY,
+  LangChainCourseGenerator,
+  LangChainCourseReviewer,
+  LangChainCourseRepairer,
   SCENARIO_PLAN_VERSIONS,
   CONTINUOUS_COURSE_VERSIONS,
   courseContextSnapshotSchema,
@@ -598,6 +602,305 @@ describe('M7 course learning package persistence', () => {
     },
   )
 
+  const reviewedPlans = new PlanLifecycleRepository(
+    database,
+    undefined,
+    300_000,
+    'test',
+    CURRENT_MODELS,
+    true,
+    true,
+  )
+  const reviewedRequests = new CourseGenerationRepository(
+    database,
+    300_000,
+    undefined,
+    CURRENT_MODELS,
+    true,
+    true,
+  )
+  const question = continuousCourse.exercises.multipleChoice[0]!
+  const draft = structuredClone(continuousCourse)
+  draft.exercises.multipleChoice[0] = { ...question, prompt: 'AbortController 如何取消请求？' }
+  const issue = {
+    category: 'EXERCISE',
+    severity: 'BLOCKING',
+    evidence: { path: 'draft.exercises.multipleChoice.0.prompt', quote: 'AbortController' },
+    basis: null,
+    impact: '取消 API 超出本课范围',
+    repairGoal: '改考事件循环',
+  }
+  const patch = { sections: [], teachingSummary: null, multipleChoice: [question], followUp: null }
+  const raw = {
+    response_metadata: { finish_reason: 'stop' },
+    usage_metadata: { input_tokens: 100, output_tokens: 50, total_tokens: 150 },
+  }
+  function reviewedWorker(invoke: () => Promise<unknown>) {
+    const factory = () => ({ withStructuredOutput: () => ({ invoke }) }) as never
+    const config = { apiKey: 'offline' }
+    return new CourseGenerationJobProcessor(
+      new CourseGenerationRunRepository(database),
+      new LangChainCourseGenerator(config, factory),
+      new FinalizeCourseGenerationRun(database),
+      {
+        reviewer: new LangChainCourseReviewer(config, factory),
+        repairer: new LangChainCourseRepairer(config, factory),
+      },
+    )
+  }
+
+  it.each(['pass', 'style', 'repair', 'over budget after approval'])(
+    'Q03 publishes only the reviewed package once on %s',
+    async (mode) => {
+      const { plan, userId } = await createCoursePlan()
+      try {
+        const { readyTaskIds } = await reviewedPlans.confirmPlan(plan.id, userId)
+        // Disabling the flag after confirmation must not downgrade a queued Run.
+        const { generationRunId } = await continuousRequests.request(readyTaskIds[0]!, userId)
+        const read = () =>
+          database.courseGenerationRun.findUniqueOrThrow({
+            where: { id: generationRunId },
+            include: {
+              courseVersion: { include: { exerciseSet: true } },
+              course: { include: { versions: true } },
+            },
+          })
+        expect(await read()).toMatchObject({
+          contextSnapshot: { reviewPolicy: COURSE_REVIEW_POLICY },
+          modelAccounting: {
+            budget: {
+              maxCalls: 4,
+              maxTotalTokens: 65536,
+              maxCostMicrounits: 196608,
+              reviewReserve: { tokens: 16384, costMicrounits: 49152, timeMs: 75000 },
+            },
+          },
+        })
+        const repair = mode === 'repair'
+        const overBudget = mode === 'over budget after approval'
+        const issues =
+          mode === 'pass' || overBudget
+            ? []
+            : [
+                repair
+                  ? issue
+                  : {
+                      ...issue,
+                      category: 'STYLE',
+                      evidence: { path: 'draft.sections.0.title', quote: '调用栈' },
+                    },
+              ]
+        const duplicate = vi.fn()
+        const invoke = vi
+          .fn()
+          .mockResolvedValueOnce({ parsed: repair ? draft : continuousCourse, raw })
+          .mockImplementationOnce(async () => {
+            const current = await read()
+            expect(current.courseVersion).toBeNull()
+            expect(await reviewedWorker(duplicate).process({ generationRunId })).toMatchObject({
+              status: 'SKIPPED',
+              reason: 'CONCURRENT_EXECUTION',
+            })
+            await expect(
+              new FinalizeCourseGenerationRun(database).execute({
+                generationRunId,
+                expectedRunVersion: current.version,
+                candidate: continuousCourse,
+                finishedAt: new Date(),
+              }),
+            ).rejects.toMatchObject({ code: 'COURSE_REVIEW_REQUIRED' })
+            return {
+              parsed: { issues },
+              raw: overBudget
+                ? {
+                    usage_metadata: { input_tokens: 65536, output_tokens: 50, total_tokens: 65586 },
+                  }
+                : raw,
+            }
+          })
+          .mockResolvedValueOnce({ parsed: patch, raw })
+          .mockResolvedValueOnce({ parsed: { issues: [] }, raw })
+        const worker = reviewedWorker(invoke)
+        expect(await worker.process({ generationRunId })).toMatchObject({ status: 'SUCCEEDED' })
+        expect(await worker.process({ generationRunId })).toMatchObject({
+          status: 'SKIPPED',
+          reason: 'TERMINAL',
+        })
+        expect(duplicate).not.toHaveBeenCalled()
+        const count = repair ? 4 : 2
+        expect(invoke).toHaveBeenCalledTimes(count)
+        const lastInput = JSON.parse(invoke.mock.calls[count - 1]![0][1].content)
+        expect(lastInput.draft).toEqual(continuousCourse)
+        expect(lastInput).not.toHaveProperty('issues')
+        const run = await read()
+        expect(run.course.versions).toHaveLength(1)
+        expect(run.courseVersion).toMatchObject({
+          content: { sections: continuousCourse.sections },
+          teachingSummary: continuousCourse.teachingSummary,
+          exerciseSet: { body: continuousCourse.exercises },
+        })
+        const totalTokens = overBudget ? 65_736 : count * 150
+        expect(run.modelAccounting).toMatchObject({
+          usageComplete: true,
+          usage: { totalTokens },
+          warnings: overBudget ? ['MODEL_BUDGET_EXCEEDED'] : [],
+          costMicrounits: overBudget ? 131_672 : count * 400,
+          attempts: [
+            { node: 'DRAFT' },
+            { node: 'REVIEW', needsRepair: repair },
+            ...(repair ? [{ node: 'REPAIR' }, { node: 'RECHECK', needsRepair: false }] : []),
+          ],
+        })
+        expect(JSON.stringify(run.modelAccounting)).not.toContain('AbortController')
+        const report = await readCourseUsage(userId)
+        expect(report.runCount).toBe(1n)
+        expect(Number(report.totalTokens)).toBe(totalTokens)
+      } finally {
+        await database.user.delete({ where: { id: userId } })
+      }
+    },
+  )
+
+  it.each([
+    ['damaged budget', 0, 'COURSE_GENERATION_REQUEST_INVALID'],
+    ['unknown usage', 1, 'MODEL_USAGE_UNKNOWN'],
+    ['truncated draft', 1, 'MODEL_OUTPUT_INVALID'],
+    ['no review budget', 1, 'MODEL_BUDGET_EXCEEDED'],
+    ['bad evidence', 2, 'MODEL_OUTPUT_INVALID'],
+    ['review unavailable', 2, 'MODEL_UPSTREAM_ERROR'],
+    ['bad repair', 3, 'MODEL_OUTPUT_INVALID'],
+    ['no recheck budget', 3, 'MODEL_BUDGET_EXCEEDED'],
+    ['still blocking', 4, 'COURSE_REVIEW_REJECTED'],
+    ['archive during recheck', 4, 'COURSE_GENERATION_REQUEST_INVALID'],
+    ['late recheck', 4, 'RUN_DEADLINE_EXCEEDED'],
+  ] as const)('Q03 stops without publishing on %s', async (mode, count, errorCode) => {
+    const { plan, userId } = await createCoursePlan()
+    try {
+      const { readyTaskIds } = await reviewedPlans.confirmPlan(plan.id, userId)
+      const taskId = readyTaskIds[0]!
+      const { generationRunId } = await reviewedRequests.request(taskId, userId)
+      const where = { id: generationRunId }
+      if (mode === 'damaged budget')
+        await database.courseGenerationRun.update({
+          where,
+          data: {
+            modelAccounting: {
+              budget: {
+                maxCalls: 1,
+                maxTotalTokens: 32768,
+                maxOutputTokens: 16384,
+                maxCostMicrounits: null,
+                reviewReserve: null,
+              },
+              attempts: [],
+            },
+          },
+        })
+      const exhausted = {
+        usage_metadata: { input_tokens: 65536, output_tokens: 50, total_tokens: 65586 },
+      }
+      const invoke = vi
+        .fn()
+        .mockResolvedValueOnce({
+          parsed: draft,
+          raw:
+            mode === 'unknown usage'
+              ? {}
+              : mode === 'no review budget'
+                ? exhausted
+                : mode === 'truncated draft'
+                  ? { ...raw, response_metadata: { finish_reason: 'length' } }
+                  : raw,
+        })
+        .mockImplementationOnce(async () => {
+          if (mode === 'review unavailable') throw new Error('private upstream details')
+          return {
+            parsed: {
+              issues: [
+                mode === 'bad evidence'
+                  ? { ...issue, evidence: { ...issue.evidence, quote: 'absent' } }
+                  : issue,
+              ],
+            },
+            raw,
+          }
+        })
+        .mockResolvedValueOnce({
+          parsed:
+            mode === 'bad repair'
+              ? { ...patch, multipleChoice: [{ ...question, correctOptionId: 'unknown' }] }
+              : patch,
+          raw: mode === 'no recheck budget' ? exhausted : raw,
+        })
+        .mockImplementationOnce(async () => {
+          if (mode === 'archive during recheck') await reviewedPlans.archivePlan(plan.id, userId)
+          if (mode === 'late recheck') {
+            await database.courseGenerationRun.update({
+              where,
+              data: { deadlineAt: new Date(Date.now() - 1) },
+            })
+            await new CourseGenerationRunRepository(database).timeoutExpired(10, new Date())
+          }
+          return {
+            parsed: {
+              issues:
+                mode === 'still blocking'
+                  ? [{ ...issue, evidence: { ...issue.evidence, quote: '事件循环' } }]
+                  : [],
+            },
+            raw,
+          }
+        })
+      const late = mode === 'late recheck'
+      expect(await reviewedWorker(invoke).process({ generationRunId })).toMatchObject({
+        status: late ? 'SKIPPED' : 'FAILED',
+      })
+      expect(invoke).toHaveBeenCalledTimes(count)
+      const run = await database.courseGenerationRun.findUniqueOrThrow({
+        where,
+        include: { courseVersion: true, course: true },
+      })
+      expect(run).toMatchObject({
+        status: late ? 'TIMED_OUT' : 'FAILED',
+        errorCode,
+        courseVersion: null,
+        course: { status: 'FAILED' },
+      })
+      if (mode === 'bad repair' || mode === 'still blocking' || mode === 'archive during recheck')
+        expect(run.modelAccounting).toMatchObject({
+          usageComplete: true,
+          usage: { totalTokens: count * 150 },
+        })
+      if (late)
+        expect(run.modelAccounting).toMatchObject({
+          usageComplete: false,
+          usage: { totalTokens: 450 },
+        })
+      if (mode === 'still blocking') {
+        const retry = await reviewedRequests.request(taskId, userId, generationRunId)
+        expect(
+          await database.courseGenerationRun.findUniqueOrThrow({
+            where: { id: retry.generationRunId },
+          }),
+        ).toMatchObject({
+          retryOfRunId: generationRunId,
+          contextSnapshot: { reviewPolicy: COURSE_REVIEW_POLICY },
+          modelAccounting: { attempts: [] },
+        })
+        const retryModel = vi
+          .fn()
+          .mockResolvedValueOnce({ parsed: continuousCourse, raw })
+          .mockResolvedValueOnce({ parsed: { issues: [] }, raw })
+        expect(await reviewedWorker(retryModel).process(retry)).toMatchObject({
+          status: 'SUCCEEDED',
+        })
+        expect(retryModel).toHaveBeenCalledTimes(2)
+      }
+    } finally {
+      await database.user.delete({ where: { id: userId } })
+    }
+  })
+
   it('Q01 prevents another model call while the first worker owns the Run', async () => {
     const { plan, userId } = await createCoursePlan()
     try {
@@ -726,7 +1029,7 @@ describe('M7 course learning package persistence', () => {
         const claim = await repo.claimForExecution(generationRunId, new Date())
         if (claim.status !== 'CLAIMED') throw new Error('Expected one claim')
         const { run } = claim
-        // Exercise the future second step with local callbacks only. Production still runs DRAFT once.
+        // Exercise interruption independently of the quality decisions.
         const ledger = new CourseCallLedger(
           {
             ...run.budget,

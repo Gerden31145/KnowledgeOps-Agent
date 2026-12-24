@@ -28,6 +28,7 @@ export class PlanLifecycleRepository {
     private readonly appVersion = 'development',
     private readonly models: ApiEnvironment['PLAN_GENERATION_MODELS_JSON'] = [],
     private readonly continuousCourses = false,
+    private readonly reviewEnabled = false,
   ) {}
 
   async archivePlan(planId: string, actorUserId: string): Promise<ArchivePlanResponse> {
@@ -119,6 +120,7 @@ export class PlanLifecycleRepository {
           undefined,
           this.models,
           this.continuousCourses,
+          this.reviewEnabled,
         )
       await recordProductEvent(transaction, {
         eventName: 'plan_confirmed',

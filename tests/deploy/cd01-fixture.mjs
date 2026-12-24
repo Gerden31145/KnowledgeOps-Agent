@@ -68,7 +68,7 @@ try {
       })
     })
     console.log(JSON.stringify({ event: 'cd01-seeded', runId, goalId, userId }))
-  } else if (action === 'course') {
+  } else if (action === 'course' || action === 'reviewed-course') {
     // Reuse a run started by the API, or create one for Worker-only smoke.
     const planRunId = process.argv[3]
     assert.match(planRunId ?? '', /^[a-f\d-]{36}$/i)
@@ -98,6 +98,8 @@ try {
     const task = stage.tasks[0]
     const course = task.course
     let runId = course.generationRuns[0]?.id
+    if (action === 'reviewed-course')
+      assert.ok(runId, 'Confirm the plan via the reviewed API first')
     if (!runId) {
       runId = randomUUID()
       const contextSnapshot = courseContextSnapshotSchema.parse({
@@ -164,18 +166,39 @@ try {
     } while (Date.now() < until)
     assert.equal(run.status, 'SUCCEEDED', run.errorCode ?? run.status)
     assert.equal(run.course.status, 'READY')
-    // The fixture deliberately enqueues a pre-Q01 Run with no budget or pricing.
-    assert.equal(run.modelAccounting.budget.maxCalls, 1)
-    assert.equal(run.modelAccounting.attempts.length, 1)
+    if (action === 'reviewed-course') {
+      assert.equal(run.modelAccounting.budget.maxCalls, 4)
+      assert.deepEqual(
+        run.modelAccounting.attempts.map((a) => a.node),
+        ['DRAFT', 'REVIEW', 'REPAIR', 'RECHECK'],
+      )
+      assert.equal(run.modelAccounting.attempts[1].needsRepair, true)
+      assert.equal(run.modelAccounting.attempts[3].needsRepair, false)
+      assert.equal(run.modelAccounting.usage.totalTokens, 1200)
+      assert.equal(run.modelAccounting.usageComplete, true)
+      assert.deepEqual(
+        run.courseVersion.exerciseSet.body.multipleChoice.map((q) => q.prompt),
+        [
+          'What command builds an image from a Dockerfile?',
+          'Synthetic question 2',
+          'Synthetic question 3',
+          'Synthetic question 4',
+        ],
+      )
+    } else {
+      // The fixture deliberately enqueues a pre-Q01 Run with no budget or pricing.
+      assert.equal(run.modelAccounting.budget.maxCalls, 1)
+      assert.equal(run.modelAccounting.attempts.length, 1)
+      assert.equal(run.modelAccounting.costMicrounits, null)
+      assert.equal(run.modelAccounting.usageComplete, false)
+    }
     const [draft] = run.modelAccounting.attempts
     assert.equal(draft.sequence, 1)
     assert.equal(draft.node, 'DRAFT')
     assert.equal(draft.errorCode, null)
     assert.ok(draft.finishedAt && draft.durationMs >= 0)
     assert.equal(draft.usage.totalTokens, 300)
-    assert.deepEqual(run.modelAccounting.usage, draft.usage)
-    assert.equal(run.modelAccounting.costMicrounits, null)
-    assert.equal(run.modelAccounting.usageComplete, false)
+    if (action === 'course') assert.deepEqual(run.modelAccounting.usage, draft.usage)
     assert.equal(run.courseVersion.content.sections.length, 3)
     assert.equal(run.courseVersion.teachingSummary.progress, 'Packaged the application.')
     assert.deepEqual(run.courseVersion.teachingSummary.exampleBlockIds, ['build', 'run'])
@@ -239,7 +262,9 @@ try {
       }),
     )
   } else {
-    throw new Error('Usage: node --input-type=module - seed|check|course [planRunId]')
+    throw new Error(
+      'Usage: node --input-type=module - seed|check|course|reviewed-course [planRunId]',
+    )
   }
 } finally {
   await database.$disconnect()

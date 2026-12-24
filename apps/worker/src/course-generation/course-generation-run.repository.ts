@@ -147,15 +147,15 @@ export class CourseGenerationRunRepository {
         run.modelAccounting === null
           ? singleCourseBudget(pricing ?? undefined)
           : queuedAccounting.parse(run.modelAccounting).budget
-      // Until Q03 can review before publishing, never accept a reviewed Run
-      // on a worker that would publish just its draft.
-      if (budget.maxCalls !== 1) throw new Error('Unsupported course workflow')
       const frozen =
         run.promptVersion === CONTINUOUS_COURSE_VERSIONS.promptVersion
           ? courseContextSnapshotSchema.parse(run.contextSnapshot)
           : null
       if (frozen && frozen.course.taskId !== run.course.task.id)
         throw new Error('Course snapshot belongs to a different task')
+      // A missing ledger must never downgrade an opted-in Run to draft-only.
+      if (frozen?.reviewPolicy ? budget.maxCalls !== 4 || !pricing : budget.maxCalls !== 1)
+        throw new Error('Inconsistent course review policy and budget')
       request = courseGenerationRequestSchema.parse({
         generationRunId: run.id,
         model: {

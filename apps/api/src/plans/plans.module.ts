@@ -21,6 +21,7 @@ const lifecycleRepositoryProvider: Provider<PlanLifecycleRepository> = {
       environment.APP_VERSION,
       environment.PLAN_GENERATION_MODELS_JSON,
       environment.CONTINUOUS_COURSES,
+      environment.COURSE_REVIEW_ENABLED,
     ),
 }
 

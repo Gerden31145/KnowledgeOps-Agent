@@ -27,6 +27,7 @@ const attemptSchema = z.strictObject({
   costMicrounits: z.number().int().nonnegative().nullable(),
   budgetOverruns: z.array(z.enum(['TOTAL_TOKENS', 'OUTPUT_TOKENS', 'COST'])).default([]),
   errorCode: z.string().nullable(),
+  needsRepair: z.boolean().optional(),
 })
 type Attempt = z.infer<typeof attemptSchema>
 const ledgerSchema = modelAccountingSchema.extend({
@@ -34,6 +35,26 @@ const ledgerSchema = modelAccountingSchema.extend({
   attempts: z.array(attemptSchema).max(4),
 })
 export type CourseAccounting = z.infer<typeof ledgerSchema>
+
+// The final transaction reads this from the locked Run, never from a model response.
+export function passedCourseReview(value: unknown) {
+  const result = ledgerSchema.safeParse(value)
+  if (!result.success || result.data.budget.maxCalls !== 4) return false
+  const { attempts } = result.data
+  if (
+    attempts.some(
+      (a, i) =>
+        a.sequence !== i + 1 || a.node !== nodes[i] || !a.finishedAt || a.errorCode !== null,
+    )
+  )
+    return false
+  return (
+    (attempts.length === 2 && attempts[1]?.needsRepair === false) ||
+    (attempts.length === 4 &&
+      attempts[1]?.needsRepair === true &&
+      attempts[3]?.needsRepair === false)
+  )
+}
 
 export class CourseCallError extends Error {
   constructor(readonly code: string) {
@@ -67,6 +88,7 @@ interface CallOptions {
   signal: AbortSignal
   maxOutputTokens: number
   onUsage: (usage: ModelUsage | null) => void
+  onReview: (needsRepair: boolean) => void
 }
 
 export class CourseCallLedger {
@@ -207,6 +229,10 @@ export class CourseCallLedger {
         invoke({
           signal: combined,
           maxOutputTokens,
+          onReview: (needsRepair) => {
+            if (!attempt.finishedAt && (node === 'REVIEW' || node === 'RECHECK'))
+              attempt.needsRepair = needsRepair
+          },
           onUsage: (value) => {
             if (!attempt.finishedAt) attempt.usage = modelUsageSchema.safeParse(value).data ?? null
           },

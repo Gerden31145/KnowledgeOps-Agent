@@ -121,9 +121,11 @@ export function createModelServer() {
         throw new Error('Missing course output allowance')
       const candidate = question
         ? { answer: 'Synthetic explanation of the selected code.' }
-        : data.course
-          ? course
-          : plan
+        : data.draft
+          ? reviewOrRepair(data)
+          : data.course
+            ? course
+            : plan
       calls += 1
       response.end(
         JSON.stringify({
@@ -146,6 +148,45 @@ export function createModelServer() {
       response.writeHead(400).end(JSON.stringify({ error: 'Invalid fixture request' }))
     }
   })
+}
+
+const repairedPrompt = 'What command builds an image from a Dockerfile?'
+
+function reviewOrRepair({ draft, issues }) {
+  const [first] = draft.exercises.multipleChoice
+  if (issues) {
+    if (issues.length !== 1 || issues[0].evidence.quote !== first.prompt)
+      throw new Error('Expected only the flagged question')
+    return {
+      sections: [],
+      teachingSummary: null,
+      followUp: null,
+      multipleChoice: [
+        {
+          ...first,
+          prompt: repairedPrompt,
+          options: ['docker build', 'docker run', 'docker ps', 'docker stop'].map((text, i) => ({
+            id: 'abcd'[i],
+            text,
+          })),
+          explanation: 'docker build reads the Dockerfile.',
+        },
+      ],
+    }
+  }
+  if (first.prompt === repairedPrompt) return { issues: [] }
+  return {
+    issues: [
+      {
+        category: 'EXERCISE',
+        severity: 'BLOCKING',
+        evidence: { path: 'draft.exercises.multipleChoice.0.prompt', quote: first.prompt },
+        basis: null,
+        impact: 'A placeholder cannot test image building.',
+        repairGoal: 'Ask about the build command.',
+      },
+    ],
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

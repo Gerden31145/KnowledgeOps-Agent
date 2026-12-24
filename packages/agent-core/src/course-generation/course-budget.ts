@@ -13,18 +13,22 @@ export const courseBudgetSchema = z
     reviewReserve: z
       .strictObject({
         tokens: positive,
-        costMicrounits: positive,
+        costMicrounits: z.number().int().nonnegative(),
         timeMs: positive,
       })
       .nullable(),
   })
   .refine(({ maxCalls, maxCostMicrounits, reviewReserve }) =>
-    maxCalls === 1 ? reviewReserve === null : reviewReserve !== null && maxCostMicrounits !== null,
+    maxCalls === 1
+      ? reviewReserve === null
+      : reviewReserve !== null &&
+        maxCostMicrounits !== null &&
+        (reviewReserve.costMicrounits > 0 || maxCostMicrounits === 0),
   )
 
 export type CourseBudget = z.infer<typeof courseBudgetSchema>
 
-// Q01 keeps one live call. The M11 output allowance plus equal input headroom
+// The M11 output allowance plus equal input headroom
 // defines an estimated spend limit in the frozen model's own currency.
 export function singleCourseBudget(pricing?: ModelPricing): CourseBudget {
   const maxOutputTokens = 16_384
@@ -37,4 +41,21 @@ export function singleCourseBudget(pricing?: ModelPricing): CourseBudget {
       : null,
     reviewReserve: null,
   }
+}
+
+// Two full generation allowances shared across up to four calls. Keep half
+// of one allowance available for the next mandatory review, even on repair.
+export function reviewedCourseBudget(pricing: ModelPricing, timeoutMs: number): CourseBudget {
+  const single = singleCourseBudget(pricing)
+  return courseBudgetSchema.parse({
+    ...single,
+    maxCalls: 4,
+    maxTotalTokens: single.maxTotalTokens * 2,
+    maxCostMicrounits: single.maxCostMicrounits === null ? null : single.maxCostMicrounits * 2,
+    reviewReserve: {
+      tokens: single.maxTotalTokens / 2,
+      costMicrounits: Math.ceil((single.maxCostMicrounits ?? 0) / 2),
+      timeMs: Math.ceil(timeoutMs / 4),
+    },
+  })
 }

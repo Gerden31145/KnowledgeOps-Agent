@@ -83,7 +83,8 @@ export async function invokeCourseModel<T>(
     payload,
   }: {
     model: CourseGenerationRequest['model']
-    name: 'knowledgeops_course_generation' | 'knowledgeops_course_review'
+    name:
+      'knowledgeops_course_generation' | 'knowledgeops_course_review' | 'knowledgeops_course_repair'
     schema: z.ZodType<T>
     baseSystemPrompt: string
     payload: object
@@ -127,22 +128,21 @@ export async function invokeCourseModel<T>(
     const usage = readLangChainModelUsage(response.raw)
     if (options?.signal?.aborted)
       throw new CourseGenerationModelError('MODEL_ABORTED', 'Course model call aborted', { usage })
-    if (name === 'knowledgeops_course_review') {
-      const reason = response.raw?.response_metadata?.finish_reason
-      if (reason && reason !== 'stop')
-        throw new CourseGenerationModelError('MODEL_OUTPUT_INVALID', 'Incomplete course review', {
-          usage,
-          diagnostic:
-            reason === 'length'
-              ? { failureType: 'TRUNCATED', finishReason: 'length' }
-              : { failureType: 'PARSER_REJECTED' },
-        })
-    }
     const parsed = schema.safeParse(response.parsed)
     if (!parsed.success)
       throw new CourseGenerationModelError('MODEL_OUTPUT_INVALID', 'Invalid course model output', {
         usage,
         diagnostic: diagnoseOutput(response, schema, parsed.error),
+      })
+    // Partial JSON can still be valid, e.g. a truncated review with an empty issue list.
+    const reason = response.raw?.response_metadata?.finish_reason
+    if (reason && reason !== 'stop')
+      throw new CourseGenerationModelError('MODEL_OUTPUT_INVALID', 'Incomplete course response', {
+        usage,
+        diagnostic:
+          reason === 'length'
+            ? { failureType: 'TRUNCATED', finishReason: 'length' }
+            : { failureType: 'PARSER_REJECTED' },
       })
     return { candidate: parsed.data, usage }
   } catch (error: unknown) {
