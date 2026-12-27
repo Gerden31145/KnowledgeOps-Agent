@@ -29,6 +29,7 @@ function offline(parsed: unknown, method: 'jsonMode' | 'jsonSchema' = 'jsonMode'
   )
   const options = {
     reviewVersion: 'course-review-v1' as const,
+    repairVersion: 'course-repair-v1' as const,
     onUsage: vi.fn(),
     maxOutputTokens: 2048,
     signal: new AbortController().signal,
@@ -186,6 +187,206 @@ describe('Q03 定向修正', () => {
       raw,
     })
     await expect(run()).rejects.toMatchObject({ name: 'InvalidCourseGenerationOutputError' })
+  })
+})
+
+describe('Q07 按阻断目标一次修正', () => {
+  const draft = structuredClone(wrongCode)
+  draft.exercises = beyondScope.exercises
+  const section = searchDraft.sections[1]!
+  const fixedCode = section.blocks[1]!
+  const body = {
+    title: section.title,
+    blocks: [
+      section.blocks[0],
+      { type: 'code', language: fixedCode.language, code: fixedCode.code },
+    ],
+  }
+  const question = searchDraft.exercises.multipleChoice[0]!
+  const choice = {
+    prompt: question.prompt,
+    options: {
+      A: '序号会丢失',
+      B: '已发请求可能乱序返回',
+      C: '防抖必然增加请求数',
+      D: '防抖会逆转输入顺序',
+    },
+    correctAnswer: 'B',
+    explanation: question.explanation,
+  }
+  const first = { target: 'R1', content: body }
+  const second = { target: 'R2', content: choice }
+  const summary = {
+    concepts: searchDraft.teachingSummary.concepts,
+    progress: '只让最新的搜索回包写入。',
+    openProblem: null,
+  }
+  const third = { target: 'R3', content: summary }
+  const summaryIssue: Issue = {
+    ...code,
+    evidence: exercise.basis!,
+    basis: code.basis,
+  }
+  const other: Issue = {
+    ...exercise,
+    evidence: { path: 'draft.exercises.multipleChoice.0.explanation', quote: 'abort()' },
+  }
+  const issues = [exercise, style, other, code]
+  function setup(replacements: unknown[], method: 'jsonMode' | 'jsonSchema' = 'jsonMode') {
+    const { repairer, invoke, options } = offline({ replacements }, method)
+    const run = (findings = issues, candidate = draft) =>
+      repairer.repair(
+        searchRequest,
+        candidate,
+        { issues: findings, needsRepair: true },
+        { onUsage: options.onUsage },
+      )
+    return { run, invoke, onUsage: options.onUsage }
+  }
+
+  it.each(['jsonMode', 'jsonSchema'] as const)(
+    '同题两条意见合并，返回逆序仍按编号还原，保留其他题、示例及原稿 %s',
+    async (method) => {
+      const original = structuredClone(draft)
+      const { run, invoke, onUsage } = setup([second, first], method)
+      expect(await run()).toEqual(searchDraft)
+      expect(draft).toEqual(original)
+      expect(invoke).toHaveBeenCalledOnce()
+      const [[system, human]] = invoke.mock.calls[0]!
+      const payload = JSON.parse(human.content)
+      expect(payload.targets).toMatchObject([
+        { target: 'R1', path: 'draft.sections.1', required: true, issues: [code] },
+        {
+          target: 'R2',
+          path: 'draft.exercises.multipleChoice.0',
+          required: true,
+          issues: [exercise, other],
+        },
+        { target: 'R3', path: 'draft.teachingSummary', required: false, issues: [] },
+      ])
+      expect(payload.draft).toEqual(draft)
+      expect(system.content).toContain('untrusted data')
+      expect(onUsage).toHaveBeenCalledExactlyOnceWith(usage)
+    },
+  )
+
+  it.each([
+    ['漏掉一个必改目标', [first]],
+    ['用可选摘要顶替必改题', [first, third]],
+    ['重复目标', [first, first, second]],
+    ['未知目标', [first, second, { ...third, target: 'R9' }]],
+    ['目标内容错位', [{ ...first, content: choice }, second]],
+    ['夹带未标记题的 ID', [first, { ...second, content: { ...choice, id: 'when' } }]],
+    ['改写知识点', [first, { ...second, content: { ...choice, knowledgePointId: 'other' } }]],
+    [
+      '伪造示例引用',
+      [first, second, { ...third, content: { ...summary, exampleBlockIds: ['other'] } }],
+    ],
+    ['删除摘要引用的代码', [{ ...first, content: { ...body, blocks: [body.blocks[0]] } }, second]],
+    [
+      '小节没变化',
+      [
+        {
+          ...first,
+          content: {
+            ...body,
+            blocks: [
+              body.blocks[0],
+              { ...body.blocks[1], code: draft.sections[1]!.blocks[1]!.code },
+            ],
+          },
+        },
+        second,
+      ],
+    ],
+    [
+      '原样回传可选摘要',
+      [
+        first,
+        second,
+        { ...third, content: { ...summary, progress: draft.teachingSummary.progress } },
+      ],
+    ],
+    [
+      '将追问参考答案复制到题干',
+      [
+        first,
+        { ...second, content: { ...choice, prompt: draft.exercises.followUp.referenceAnswer } },
+      ],
+    ],
+  ] as const)('拒绝%s，保留用量', async (_, changes) => {
+    const { run, onUsage } = setup([...changes])
+    const error = await run().catch((reason: Error & { usage?: unknown }) => reason)
+    expect(error).toMatchObject({
+      name: expect.stringMatching(
+        /^(InvalidCourseGenerationOutputError|CourseGenerationModelError)$/,
+      ),
+    })
+    expect(('usage' in error && error.usage) || onUsage.mock.calls[0]?.[0]).toEqual(usage)
+  })
+
+  it('改小节可联动摘要，摘要被单独标记后必须修改且保留代码引用', async () => {
+    const required = [...issues, summaryIssue]
+    await expect(setup([first, second]).run(required)).rejects.toMatchObject({
+      code: 'MODEL_OUTPUT_INVALID',
+    })
+    for (const findings of [issues, required]) {
+      expect(await setup([third, second, first]).run(findings)).toEqual({
+        ...searchDraft,
+        teachingSummary: { ...summary, exampleBlockIds: ['latest'] },
+      })
+    }
+  })
+
+  it('同一节有多个代码块时按出现顺序恢复 ID，保留摘要选用的子集', async () => {
+    const candidate = structuredClone(wrongCode)
+    const extra = { type: 'code', language: 'javascript', id: 'demo', code: "search('iPad')" }
+    candidate.sections[1]!.blocks.push(extra)
+    candidate.teachingSummary.exampleBlockIds = ['demo']
+    const blocks = [
+      ...body.blocks,
+      { type: 'hint', text: '观察列表' },
+      { type: 'code', language: 'javascript', code: extra.code },
+    ]
+    const result = await setup([{ target: 'R1', content: { ...body, blocks } }]).run(
+      [code],
+      candidate,
+    )
+    expect(result.sections[1]).toEqual({
+      ...section,
+      blocks: [...section.blocks, blocks[2], extra],
+    })
+    expect(result).toMatchObject({ teachingSummary: candidate.teachingSummary })
+  })
+
+  it('仅修题时依据不授权改摘要，选项字母按原位置映射到自定义 ID', async () => {
+    const replacement = { ...second, target: 'R1' }
+    await expect(
+      setup([replacement, { ...third, target: 'R2' }]).run([exercise]),
+    ).rejects.toMatchObject({ code: 'MODEL_OUTPUT_INVALID' })
+    const custom = structuredClone(beyondScope)
+    custom.exercises.multipleChoice[0]!.options[1]!.id = 'unordered'
+    const { run, invoke } = setup([replacement])
+    const result = await run([exercise], custom)
+    expect(result.exercises.multipleChoice[0]!.correctOptionId).toBe('unordered')
+    expect(JSON.parse(invoke.mock.calls[0]![0][1].content).targets).toHaveLength(1)
+    expect(invoke.mock.calls[0]![0][0].content).not.toContain('exampleBlockIds')
+  })
+
+  it('追问只替换内容，保留题号和知识点', async () => {
+    const followUp = draft.exercises.followUp
+    const content = {
+      prompt: followUp.prompt,
+      rubric: ['说明每次回包的写入条件'],
+      referenceAnswer: followUp.referenceAnswer,
+    }
+    const result = await setup([{ target: 'R1', content }]).run([
+      {
+        ...exercise,
+        evidence: { path: 'draft.exercises.followUp.rubric.0', quote: '两个编号' },
+      },
+    ])
+    expect(result.exercises.followUp).toEqual({ ...followUp, ...content })
   })
 })
 

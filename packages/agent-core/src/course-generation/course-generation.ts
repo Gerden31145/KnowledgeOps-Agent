@@ -143,13 +143,19 @@ const baseRequestSchema = z
 
 export const COURSE_REVIEW_POLICY = {
   review: 'course-review-v2',
-  repair: 'course-repair-v1',
+  repair: 'course-repair-v2',
 } as const
 
-const reviewPolicySchema = z.strictObject({
-  review: z.enum(['course-review-v1', COURSE_REVIEW_POLICY.review]),
-  repair: z.literal(COURSE_REVIEW_POLICY.repair),
-})
+const reviewPolicySchema = z.union([
+  z.strictObject({
+    review: z.enum(['course-review-v1', 'course-review-v2']),
+    repair: z.literal('course-repair-v1'),
+  }),
+  z.strictObject({
+    review: z.literal(COURSE_REVIEW_POLICY.review),
+    repair: z.literal(COURSE_REVIEW_POLICY.repair),
+  }),
+])
 export type CourseReviewPolicy = z.infer<typeof reviewPolicySchema>
 
 export const courseContextSnapshotSchema = baseRequestSchema
@@ -239,6 +245,9 @@ const courseFields = new Set([
   'quote',
   'impact',
   'repairGoal',
+  'replacements',
+  'target',
+  'content',
 ])
 
 export function courseSchemaDiagnostic(error: z.core.$ZodError): CourseOutputDiagnostic {

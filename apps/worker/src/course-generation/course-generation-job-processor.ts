@@ -72,7 +72,11 @@ export class CourseGenerationJobProcessor {
 
     const repaired = await ledger.call(
       'REPAIR',
-      (options) => quality.repairer.repair(request, draft, review, options),
+      (options) =>
+        quality.repairer.repair(request, draft, review, {
+          ...options,
+          repairVersion: reviewPolicy.repair,
+        }),
       signal,
     )
     await ledger.call(

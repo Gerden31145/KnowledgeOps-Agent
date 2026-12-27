@@ -169,6 +169,16 @@ try {
     assert.equal(run.course.status, 'READY')
     if (action === 'reviewed-course') {
       assert.equal(run.contextSnapshot.reviewPolicy.review, 'course-review-v2')
+      assert.equal(run.contextSnapshot.reviewPolicy.repair, 'course-repair-v2')
+      const questions = run.courseVersion.exerciseSet.body.multipleChoice
+      assert.deepEqual(
+        questions.map((q) => q.id),
+        ['choice-1', 'choice-2', 'choice-3', 'choice-4'],
+      )
+      assert.deepEqual(
+        questions.map((q) => q.correctOptionId),
+        ['a', 'a', 'b', 'a'],
+      )
       assert.equal(run.modelAccounting.budget.maxCalls, 4)
       assert.deepEqual(
         run.modelAccounting.attempts.map((a) => a.node),
@@ -179,11 +189,11 @@ try {
       assert.equal(run.modelAccounting.usage.totalTokens, 1200)
       assert.equal(run.modelAccounting.usageComplete, true)
       assert.deepEqual(
-        run.courseVersion.exerciseSet.body.multipleChoice.map((q) => q.prompt),
+        questions.map((q) => q.prompt),
         [
           'What command builds an image from a Dockerfile?',
           'Synthetic question 2',
-          'Synthetic question 3',
+          'What command starts a new container from an image?',
           'Synthetic question 4',
         ],
       )

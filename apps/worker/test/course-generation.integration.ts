@@ -660,7 +660,16 @@ describe('M7 course learning package persistence', () => {
     impact: '取消 API 超出本课范围',
     repairGoal: '改考事件循环',
   }
-  const patch = { sections: [], teachingSummary: null, multipleChoice: [question], followUp: null }
+  const legacyPatch = {
+    sections: [],
+    teachingSummary: null,
+    multipleChoice: [question],
+    followUp: null,
+  }
+  const { prompt, options, correctAnswer, explanation } = compactCourse.multipleChoice[0]!
+  const patch = {
+    replacements: [{ target: 'R1', content: { prompt, options, correctAnswer, explanation } }],
+  }
   const raw = {
     response_metadata: { finish_reason: 'stop' },
     usage_metadata: { input_tokens: 100, output_tokens: 50, total_tokens: 150 },
@@ -683,45 +692,63 @@ describe('M7 course learning package persistence', () => {
     return JSON.parse(content, (_, value) => (value?.ref ? value.text : value))
   }
 
-  it('Q06 keeps the frozen v1 contract for both reviews of a queued Run', async () => {
-    const { plan, userId } = await createCoursePlan()
-    try {
-      const { readyTaskIds } = await reviewedPlans.confirmPlan(plan.id, userId)
-      const job = await reviewedRequests.request(readyTaskIds[0]!, userId)
-      const where = { id: job.generationRunId }
-      const run = await database.courseGenerationRun.findUniqueOrThrow({ where })
-      const snapshot = courseContextSnapshotSchema.parse(run.contextSnapshot)
-      expect(snapshot.reviewPolicy).toEqual({
-        review: 'course-review-v2',
-        repair: 'course-repair-v1',
-      })
-      await database.courseGenerationRun.update({
-        where,
-        data: {
-          contextSnapshot: {
+  it.each(['course-review-v1', 'course-review-v2'] as const)(
+    'Q07 preserves frozen repair v1 with %s',
+    async (review) => {
+      const { plan, userId } = await createCoursePlan()
+      try {
+        const { readyTaskIds } = await reviewedPlans.confirmPlan(plan.id, userId)
+        const job = await reviewedRequests.request(readyTaskIds[0]!, userId)
+        const where = { id: job.generationRunId }
+        const run = await database.courseGenerationRun.findUniqueOrThrow({ where })
+        const snapshot = courseContextSnapshotSchema.parse(run.contextSnapshot)
+        expect(snapshot.reviewPolicy).toEqual({
+          review: 'course-review-v2',
+          repair: 'course-repair-v2',
+        })
+        expect(
+          courseContextSnapshotSchema.safeParse({
             ...snapshot,
-            reviewPolicy: { review: 'course-review-v1', repair: 'course-repair-v1' },
+            reviewPolicy: { review: 'course-review-v1', repair: 'course-repair-v2' },
+          }).success,
+        ).toBe(false)
+        await database.courseGenerationRun.update({
+          where,
+          data: {
+            contextSnapshot: {
+              ...snapshot,
+              reviewPolicy: { review, repair: 'course-repair-v1' },
+            },
           },
-        },
-      })
-      const legacy = {
-        ...issue,
-        evidence: { path: 'draft.exercises.multipleChoice.0.prompt', quote: 'AbortController' },
+        })
+        const legacy = {
+          ...issue,
+          evidence: { path: 'draft.exercises.multipleChoice.0.prompt', quote: 'AbortController' },
+        }
+        const invoke = vi
+          .fn()
+          .mockResolvedValueOnce({ parsed: compactDraft, raw })
+          .mockResolvedValueOnce({
+            parsed: { issues: [review === 'course-review-v1' ? legacy : issue] },
+            raw,
+          })
+          .mockResolvedValueOnce({ parsed: legacyPatch, raw })
+          .mockResolvedValueOnce({ parsed: { issues: [] }, raw })
+        expect(await reviewedWorker(invoke).process(job)).toMatchObject({ status: 'SUCCEEDED' })
+        expect(invoke).toHaveBeenCalledTimes(4)
+        expect(readReviewInput(invoke.mock.calls[1]![0][1].content).draft).toEqual(draft)
+        expect(JSON.parse(invoke.mock.calls[2]![0][1].content)).not.toHaveProperty('targets')
+        expect(readReviewInput(invoke.mock.calls[3]![0][1].content).draft).toEqual(assembledCourse)
+        for (const call of [1, 3]) {
+          const first = JSON.parse(invoke.mock.calls[call]![0][1].content).draft.exercises
+            .multipleChoice[0]
+          expect(first.prompt.ref).toBe(review === 'course-review-v1' ? undefined : 'Q01')
+        }
+      } finally {
+        await database.user.delete({ where: { id: userId } })
       }
-      const invoke = vi
-        .fn()
-        .mockResolvedValueOnce({ parsed: compactDraft, raw })
-        .mockResolvedValueOnce({ parsed: { issues: [legacy] }, raw })
-        .mockResolvedValueOnce({ parsed: patch, raw })
-        .mockResolvedValueOnce({ parsed: { issues: [] }, raw })
-      expect(await reviewedWorker(invoke).process(job)).toMatchObject({ status: 'SUCCEEDED' })
-      expect(invoke).toHaveBeenCalledTimes(4)
-      expect(JSON.parse(invoke.mock.calls[1]![0][1].content).draft).toEqual(draft)
-      expect(JSON.parse(invoke.mock.calls[3]![0][1].content).draft).toEqual(assembledCourse)
-    } finally {
-      await database.user.delete({ where: { id: userId } })
-    }
-  })
+    },
+  )
 
   it.each(['pass', 'style', 'repair', 'over budget after approval'])(
     'Q03 publishes only the reviewed package once on %s',
@@ -813,13 +840,20 @@ describe('M7 course learning package persistence', () => {
         )
         if (repair) {
           const repairInput = JSON.parse(invoke.mock.calls[2]![0][1].content)
-          expect(repairInput.issues[0].evidence).toEqual({
+          expect(repairInput.targets).toHaveLength(1)
+          expect(repairInput.targets[0]).toMatchObject({
+            target: 'R1',
+            required: true,
+            path: 'draft.exercises.multipleChoice.0',
+          })
+          expect(repairInput.targets[0].issues[0].evidence).toEqual({
             path: 'draft.exercises.multipleChoice.0.prompt',
             quote: 'AbortController',
           })
           expect(repairInput.draft).toEqual(draft)
         }
         expect(lastInput).not.toHaveProperty('issues')
+        expect(lastInput).not.toHaveProperty('targets')
         const run = await read()
         expect(run.course.versions).toHaveLength(1)
         expect(run.courseVersion).toMatchObject({
@@ -959,6 +993,7 @@ describe('M7 course learning package persistence', () => {
     ['bad evidence', 2, 'MODEL_OUTPUT_INVALID'],
     ['review unavailable', 2, 'MODEL_UPSTREAM_ERROR'],
     ['bad repair', 3, 'MODEL_OUTPUT_INVALID'],
+    ['incomplete repair', 3, 'MODEL_OUTPUT_INVALID'],
     ['no recheck budget', 3, 'MODEL_BUDGET_EXCEEDED'],
     ['stale recheck quote', 4, 'MODEL_OUTPUT_INVALID'],
     ['still blocking', 4, 'COURSE_REVIEW_REJECTED'],
@@ -1020,6 +1055,17 @@ describe('M7 course learning package persistence', () => {
                 mode === 'bad evidence'
                   ? { ...issue, evidence: { ...issue.evidence, quote: 'absent' } }
                   : issue,
+                ...(mode === 'incomplete repair'
+                  ? [
+                      {
+                        ...issue,
+                        evidence: {
+                          ref: 'Q08',
+                          quote: assembledCourse.exercises.multipleChoice[1]!.prompt,
+                        },
+                      },
+                    ]
+                  : []),
               ],
             },
             raw,
@@ -1028,7 +1074,7 @@ describe('M7 course learning package persistence', () => {
         .mockResolvedValueOnce({
           parsed:
             mode === 'bad repair'
-              ? { ...patch, multipleChoice: [{ ...question, correctOptionId: 'unknown' }] }
+              ? { replacements: [{ target: 'R2', content: patch.replacements[0]!.content }] }
               : patch,
           raw: mode === 'no recheck budget' ? exhausted : raw,
         })
@@ -1073,6 +1119,7 @@ describe('M7 course learning package persistence', () => {
         mode === 'bad evidence' ||
         mode === 'stale recheck quote' ||
         mode === 'bad repair' ||
+        mode === 'incomplete repair' ||
         mode === 'still blocking' ||
         mode === 'archive during recheck'
       )

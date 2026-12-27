@@ -196,45 +196,56 @@ export function createModelServer() {
   })
 }
 
-const repairedPrompt = 'What command builds an image from a Dockerfile?'
+const buildPrompt = 'What command builds an image from a Dockerfile?'
+const runPrompt = 'What command starts a new container from an image?'
 
-function reviewOrRepair({ draft, issues }) {
-  const [first] = draft.exercises.multipleChoice
-  if (issues) {
-    if (issues.length !== 1 || issues[0].evidence.quote !== first.prompt)
-      throw new Error('Expected only the flagged question')
+function reviewOrRepair({ draft, targets }) {
+  const [first, , third] = draft.exercises.multipleChoice
+  if (targets) {
+    if (
+      targets.length !== 2 ||
+      targets[0].target !== 'R1' ||
+      targets[0].path !== 'draft.exercises.multipleChoice.0' ||
+      targets[0].issues[0].evidence.quote !== first.prompt ||
+      targets[1].target !== 'R2' ||
+      targets[1].path !== 'draft.exercises.multipleChoice.2' ||
+      targets[1].issues[0].evidence.quote !== third.prompt
+    )
+      throw new Error('Expected only the two flagged questions')
+    const options = { A: 'docker build', B: 'docker run', C: 'docker ps', D: 'docker stop' }
     return {
-      sections: [],
-      teachingSummary: null,
-      followUp: null,
-      multipleChoice: [
+      replacements: [
         {
-          ...first,
-          prompt: repairedPrompt,
-          options: ['docker build', 'docker run', 'docker ps', 'docker stop'].map((text, i) => ({
-            id: 'abcd'[i],
-            text,
-          })),
-          explanation: 'docker build reads the Dockerfile.',
+          target: 'R2',
+          content: {
+            prompt: runPrompt,
+            options,
+            correctAnswer: 'B',
+            explanation: 'docker run creates and starts a container.',
+          },
+        },
+        {
+          target: 'R1',
+          content: {
+            prompt: buildPrompt,
+            options,
+            correctAnswer: 'A',
+            explanation: 'docker build reads the Dockerfile.',
+          },
         },
       ],
     }
   }
-  const prompt = first.prompt.text ?? first.prompt
-  if (prompt === repairedPrompt) return { issues: [] }
+  if (first.prompt.text === buildPrompt && third.prompt.text === runPrompt) return { issues: [] }
   return {
-    issues: [
-      {
-        category: 'EXERCISE',
-        severity: 'BLOCKING',
-        evidence: first.prompt.ref
-          ? { ref: first.prompt.ref, quote: prompt }
-          : { path: 'draft.exercises.multipleChoice.0.prompt', quote: prompt },
-        basis: null,
-        impact: 'A placeholder cannot test image building.',
-        repairGoal: 'Ask about the build command.',
-      },
-    ],
+    issues: [first, third].map(({ prompt }, i) => ({
+      category: 'EXERCISE',
+      severity: 'BLOCKING',
+      evidence: { ref: prompt.ref, quote: prompt.text },
+      basis: null,
+      impact: 'A placeholder cannot assess the lesson.',
+      repairGoal: i ? 'Ask about the run command.' : 'Ask about the build command.',
+    })),
   }
 }
 
