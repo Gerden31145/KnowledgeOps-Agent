@@ -240,7 +240,6 @@ function reviewOrRepair({ draft, targets }) {
   return {
     issues: [first, third].map(({ prompt }, i) => ({
       category: 'EXERCISE',
-      severity: 'BLOCKING',
       evidence: { ref: prompt.ref, quote: prompt.text },
       basis: null,
       impact: 'A placeholder cannot assess the lesson.',

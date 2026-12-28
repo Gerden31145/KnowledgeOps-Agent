@@ -168,7 +168,7 @@ try {
     assert.equal(run.status, 'SUCCEEDED', run.errorCode ?? run.status)
     assert.equal(run.course.status, 'READY')
     if (action === 'reviewed-course') {
-      assert.equal(run.contextSnapshot.reviewPolicy.review, 'course-review-v2')
+      assert.equal(run.contextSnapshot.reviewPolicy.review, 'course-review-v3')
       assert.equal(run.contextSnapshot.reviewPolicy.repair, 'course-repair-v2')
       const questions = run.courseVersion.exerciseSet.body.multipleChoice
       assert.deepEqual(

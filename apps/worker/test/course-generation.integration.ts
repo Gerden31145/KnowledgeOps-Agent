@@ -654,7 +654,6 @@ describe('M7 course learning package persistence', () => {
   compactDraft.multipleChoice[0]!.prompt = draft.exercises.multipleChoice[0]!.prompt
   const issue = {
     category: 'EXERCISE',
-    severity: 'BLOCKING',
     evidence: { ref: 'Q01', quote: 'AbortController' },
     basis: null,
     impact: '取消 API 超出本课范围',
@@ -692,65 +691,69 @@ describe('M7 course learning package persistence', () => {
     return JSON.parse(content, (_, value) => (value?.ref ? value.text : value))
   }
 
-  it.each(['course-review-v1', 'course-review-v2'] as const)(
-    'Q07 preserves frozen repair v1 with %s',
-    async (review) => {
-      const { plan, userId } = await createCoursePlan()
-      try {
-        const { readyTaskIds } = await reviewedPlans.confirmPlan(plan.id, userId)
-        const job = await reviewedRequests.request(readyTaskIds[0]!, userId)
-        const where = { id: job.generationRunId }
-        const run = await database.courseGenerationRun.findUniqueOrThrow({ where })
-        const snapshot = courseContextSnapshotSchema.parse(run.contextSnapshot)
-        expect(snapshot.reviewPolicy).toEqual({
-          review: 'course-review-v2',
-          repair: 'course-repair-v2',
-        })
-        expect(
-          courseContextSnapshotSchema.safeParse({
+  it.each([
+    ['course-review-v1', 'course-repair-v1'],
+    ['course-review-v2', 'course-repair-v1'],
+    ['course-review-v2', 'course-repair-v2'],
+  ] as const)('Q09 preserves frozen %s with %s', async (review, repair) => {
+    const { plan, userId } = await createCoursePlan()
+    try {
+      const { readyTaskIds } = await reviewedPlans.confirmPlan(plan.id, userId)
+      const job = await reviewedRequests.request(readyTaskIds[0]!, userId)
+      const where = { id: job.generationRunId }
+      const run = await database.courseGenerationRun.findUniqueOrThrow({ where })
+      const snapshot = courseContextSnapshotSchema.parse(run.contextSnapshot)
+      expect(snapshot.reviewPolicy).toEqual({
+        review: 'course-review-v3',
+        repair: 'course-repair-v2',
+      })
+      expect(
+        courseContextSnapshotSchema.safeParse({
+          ...snapshot,
+          reviewPolicy: { review: 'course-review-v1', repair: 'course-repair-v2' },
+        }).success,
+      ).toBe(false)
+      await database.courseGenerationRun.update({
+        where,
+        data: {
+          contextSnapshot: {
             ...snapshot,
-            reviewPolicy: { review: 'course-review-v1', repair: 'course-repair-v2' },
-          }).success,
-        ).toBe(false)
-        await database.courseGenerationRun.update({
-          where,
-          data: {
-            contextSnapshot: {
-              ...snapshot,
-              reviewPolicy: { review, repair: 'course-repair-v1' },
-            },
+            reviewPolicy: { review, repair },
           },
-        })
-        const legacy = {
-          ...issue,
-          evidence: { path: 'draft.exercises.multipleChoice.0.prompt', quote: 'AbortController' },
-        }
-        const invoke = vi
-          .fn()
-          .mockResolvedValueOnce({ parsed: compactDraft, raw })
-          .mockResolvedValueOnce({
-            parsed: { issues: [review === 'course-review-v1' ? legacy : issue] },
-            raw,
-          })
-          .mockResolvedValueOnce({ parsed: legacyPatch, raw })
-          .mockResolvedValueOnce({ parsed: { issues: [] }, raw })
-        expect(await reviewedWorker(invoke).process(job)).toMatchObject({ status: 'SUCCEEDED' })
-        expect(invoke).toHaveBeenCalledTimes(4)
-        expect(readReviewInput(invoke.mock.calls[1]![0][1].content).draft).toEqual(draft)
-        expect(JSON.parse(invoke.mock.calls[2]![0][1].content)).not.toHaveProperty('targets')
-        expect(readReviewInput(invoke.mock.calls[3]![0][1].content).draft).toEqual(assembledCourse)
-        for (const call of [1, 3]) {
-          const first = JSON.parse(invoke.mock.calls[call]![0][1].content).draft.exercises
-            .multipleChoice[0]
-          expect(first.prompt.ref).toBe(review === 'course-review-v1' ? undefined : 'Q01')
-        }
-      } finally {
-        await database.user.delete({ where: { id: userId } })
+        },
+      })
+      const numbered = { ...issue, severity: 'BLOCKING' }
+      const legacy = {
+        ...numbered,
+        evidence: { path: 'draft.exercises.multipleChoice.0.prompt', quote: 'AbortController' },
       }
-    },
-  )
+      const invoke = vi
+        .fn()
+        .mockResolvedValueOnce({ parsed: compactDraft, raw })
+        .mockResolvedValueOnce({
+          parsed: { issues: [review === 'course-review-v1' ? legacy : numbered] },
+          raw,
+        })
+        .mockResolvedValueOnce({ parsed: repair === 'course-repair-v1' ? legacyPatch : patch, raw })
+        .mockResolvedValueOnce({ parsed: { issues: [] }, raw })
+      expect(await reviewedWorker(invoke).process(job)).toMatchObject({ status: 'SUCCEEDED' })
+      expect(invoke).toHaveBeenCalledTimes(4)
+      expect(readReviewInput(invoke.mock.calls[1]![0][1].content).draft).toEqual(draft)
+      expect('targets' in JSON.parse(invoke.mock.calls[2]![0][1].content)).toBe(
+        repair === 'course-repair-v2',
+      )
+      expect(readReviewInput(invoke.mock.calls[3]![0][1].content).draft).toEqual(assembledCourse)
+      for (const call of [1, 3]) {
+        const first = JSON.parse(invoke.mock.calls[call]![0][1].content).draft.exercises
+          .multipleChoice[0]
+        expect(first.prompt.ref).toBe(review === 'course-review-v1' ? undefined : 'Q01')
+      }
+    } finally {
+      await database.user.delete({ where: { id: userId } })
+    }
+  })
 
-  it.each(['pass', 'style', 'repair', 'over budget after approval'])(
+  it.each(['pass', 'repair', 'over budget after approval'])(
     'Q03 publishes only the reviewed package once on %s',
     async (mode) => {
       const { plan, userId } = await createCoursePlan()
@@ -779,18 +782,7 @@ describe('M7 course learning package persistence', () => {
         })
         const repair = mode === 'repair'
         const overBudget = mode === 'over budget after approval'
-        const issues =
-          mode === 'pass' || overBudget
-            ? []
-            : [
-                repair
-                  ? issue
-                  : {
-                      ...issue,
-                      category: 'STYLE',
-                      evidence: { ref: 'S01', quote: '调用栈' },
-                    },
-              ]
+        const issues = repair ? [issue] : []
         const duplicate = vi.fn()
         const invoke = vi
           .fn()
@@ -990,6 +982,7 @@ describe('M7 course learning package persistence', () => {
     ['truncated draft', 1, 'MODEL_OUTPUT_INVALID'],
     ['missing explanatory text', 1, 'MODEL_OUTPUT_INVALID'],
     ['no review budget', 1, 'MODEL_BUDGET_EXCEEDED'],
+    ['legacy suggestion', 2, 'MODEL_OUTPUT_INVALID'],
     ['bad evidence', 2, 'MODEL_OUTPUT_INVALID'],
     ['review unavailable', 2, 'MODEL_UPSTREAM_ERROR'],
     ['bad repair', 3, 'MODEL_OUTPUT_INVALID'],
@@ -1055,6 +1048,9 @@ describe('M7 course learning package persistence', () => {
                 mode === 'bad evidence'
                   ? { ...issue, evidence: { ...issue.evidence, quote: 'absent' } }
                   : issue,
+                ...(mode === 'legacy suggestion'
+                  ? [{ ...issue, category: 'STYLE', severity: 'SUGGESTION' }]
+                  : []),
                 ...(mode === 'incomplete repair'
                   ? [
                       {
@@ -1116,6 +1112,7 @@ describe('M7 course learning package persistence', () => {
       })
       if (
         mode === 'missing explanatory text' ||
+        mode === 'legacy suggestion' ||
         mode === 'bad evidence' ||
         mode === 'stale recheck quote' ||
         mode === 'bad repair' ||

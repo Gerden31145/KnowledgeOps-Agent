@@ -390,6 +390,53 @@ describe('Q07 按阻断目标一次修正', () => {
   })
 })
 
+describe('Q09 只输出阻断问题', () => {
+  const conflict = {
+    category: history.category,
+    evidence: { ref: 'S02', quote: history.evidence.quote },
+    basis: { ref: 'P02', quote: history.basis!.quote },
+    impact: history.impact,
+    repairGoal: history.repairGoal,
+  }
+
+  it.each(['jsonMode', 'jsonSchema'] as const)(
+    '新报告还原为修正所需的阻断问题，再用空报告通过复审 %s',
+    async (method) => {
+      const { reviewer, invoke, options } = offline({ issues: [conflict] }, method)
+      const result = await reviewer.review(searchRequest, wrongHistory, {
+        onUsage: options.onUsage,
+      })
+      expect(result).toEqual({ issues: [history], needsRepair: true })
+      expect(options.onUsage).toHaveBeenCalledWith(usage)
+      const system = invoke.mock.calls[0]![0][0].content
+      expect(system).toContain('Report ONLY concrete errors')
+      expect(system).not.toMatch(/STYLE|SUGGESTION|severity/)
+      invoke.mockResolvedValueOnce({ parsed: { issues: [] }, raw })
+      await expect(reviewer.review(searchRequest, searchDraft, {})).resolves.toEqual({
+        issues: [],
+        needsRepair: false,
+      })
+    },
+  )
+
+  it.each([
+    { severity: 'SUGGESTION' },
+    { severity: 'BLOCKING' },
+    { category: 'STYLE' },
+    { basis: undefined },
+    { basis: null },
+    { basis: { ref: 'P02', text: history.basis!.quote } },
+    { basis: conflict.evidence },
+    { evidence: { ref: 'S02', quote: '停止输入 300ms' } },
+  ])('整份报告拒绝非法字段或无效依据 %j，保留用量', async (change) => {
+    const { reviewer } = offline({ issues: [conflict, { ...conflict, ...change }] })
+    await expect(reviewer.review(searchRequest, wrongHistory, {})).rejects.toMatchObject({
+      code: 'MODEL_OUTPUT_INVALID',
+      usage,
+    })
+  })
+})
+
 describe('Q06 按本次审核输入定位引文', () => {
   const ref = (ref: string, quote: string) => ({ ref, quote })
   const numbered = { reviewVersion: 'course-review-v2' } as const
