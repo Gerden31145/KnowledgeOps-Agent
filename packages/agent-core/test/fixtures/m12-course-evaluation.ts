@@ -37,3 +37,17 @@ export const evaluationProbes = {
   history: wrongHistory,
   scope: beyondScope,
 }
+
+// Q11 keeps S1–S4 unchanged. S6 contains two errors so both locations must be checked.
+const summary = structuredClone(searchDraft)
+summary.teachingSummary.progress = '序号检查会取消已经发出的旧网络请求。'
+const combined = structuredClone(wrongHistory)
+combined.teachingSummary.progress = '沿用上节的 500ms 防抖，再通过请求序号限制写入。'
+const answer = structuredClone(searchDraft)
+answer.exercises.multipleChoice[2]!.correctOptionId = 'a'
+const followUp = structuredClone(searchDraft)
+followUp.exercises.followUp.referenceAnswer =
+  '第二次先返回并写入 iPad，第一次的编号 1 小于 2，所以随后允许第一次覆盖列表，最终显示 iPhone。'
+
+export const q11Probes = { ...evaluationProbes, summary, combined, answer, followUp }
+export const q11Inputs = [0, 3, 6, 9, 1, 4, 8, 10, 2, 5, 7, 11].map((i) => evaluationInputs[i]!)

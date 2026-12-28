@@ -5,6 +5,7 @@ import {
   LangChainCourseRepairer,
   type CourseReview,
 } from '../src/index.js'
+import { q11Probes } from './fixtures/m12-course-evaluation.js'
 import {
   beyondScope,
   searchDraft,
@@ -280,6 +281,33 @@ describe('Q07 按阻断目标一次修正', () => {
         expect(system.content).not.toContain('optional summary target')
       },
     )
+
+    it('Q11 S3 在数组末尾添加字段名不能代替顶层摘要字段', async () => {
+      const { title, blocks } = searchDraft.sections[0]!
+      const response = {
+        replacements: [{ target: 'R1', content: { title, blocks } }, 'teachingSummary'],
+      }
+      await expect(repair(response, [history], wrongHistory).result).rejects.toMatchObject({
+        code: 'MODEL_OUTPUT_INVALID',
+        usage,
+      })
+    })
+
+    it('Q11 S6 修正目标的文字提到摘要，只有正文证据时仍需复审核对摘要', async () => {
+      const { title, blocks } = searchDraft.sections[0]!
+      const response = {
+        replacements: [{ target: 'R1', content: { title, blocks } }],
+        teachingSummary: null,
+      }
+      const finding = { ...history, repairGoal: '正文与摘要的 500ms 都应改为 300ms。' }
+      const { result, invoke } = repair(response, [finding], q11Probes.combined)
+      const merged = await result
+      expect(JSON.parse(invoke.mock.calls[0]![0][1].content).summaryIssues).toEqual([])
+      expect(merged.sections).toEqual(searchDraft.sections)
+      expect(merged).toMatchObject({
+        teachingSummary: { progress: expect.stringContaining('500ms') },
+      })
+    })
 
     it('正文与题目逆序返回，可联动修改摘要并保留示例引用', async () => {
       const { result, invoke } = repair({ replacements: [second, first], teachingSummary: summary })
