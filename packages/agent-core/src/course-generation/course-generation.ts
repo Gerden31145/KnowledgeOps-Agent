@@ -143,7 +143,7 @@ const baseRequestSchema = z
 
 export const COURSE_REVIEW_POLICY = {
   review: 'course-review-v3',
-  repair: 'course-repair-v2',
+  repair: 'course-repair-v3',
 } as const
 
 const reviewPolicySchema = z.union([
@@ -152,7 +152,11 @@ const reviewPolicySchema = z.union([
     repair: z.literal('course-repair-v1'),
   }),
   z.strictObject({
-    review: z.enum(['course-review-v2', COURSE_REVIEW_POLICY.review]),
+    review: z.enum(['course-review-v2', 'course-review-v3']),
+    repair: z.literal('course-repair-v2'),
+  }),
+  z.strictObject({
+    review: z.literal(COURSE_REVIEW_POLICY.review),
     repair: z.literal(COURSE_REVIEW_POLICY.repair),
   }),
 ])

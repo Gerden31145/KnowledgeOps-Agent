@@ -199,10 +199,12 @@ export function createModelServer() {
 const buildPrompt = 'What command builds an image from a Dockerfile?'
 const runPrompt = 'What command starts a new container from an image?'
 
-function reviewOrRepair({ draft, targets }) {
+function reviewOrRepair({ draft, targets, summaryIssues }) {
   const [first, , third] = draft.exercises.multipleChoice
   if (targets) {
     if (
+      !Array.isArray(summaryIssues) ||
+      summaryIssues.length !== 0 ||
       targets.length !== 2 ||
       targets[0].target !== 'R1' ||
       targets[0].path !== 'draft.exercises.multipleChoice.0' ||
@@ -214,6 +216,7 @@ function reviewOrRepair({ draft, targets }) {
       throw new Error('Expected only the two flagged questions')
     const options = { A: 'docker build', B: 'docker run', C: 'docker ps', D: 'docker stop' }
     return {
+      teachingSummary: null,
       replacements: [
         {
           target: 'R2',

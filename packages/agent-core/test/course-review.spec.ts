@@ -239,10 +239,118 @@ describe('Q07 按阻断目标一次修正', () => {
         searchRequest,
         candidate,
         { issues: findings, needsRepair: true },
-        { onUsage: options.onUsage },
+        { onUsage: options.onUsage, repairVersion: 'course-repair-v2' },
       )
     return { run, invoke, onUsage: options.onUsage }
   }
+
+  describe('Q10 独立摘要', () => {
+    function repair(
+      response: unknown,
+      findings = issues,
+      candidate = draft,
+      method: 'jsonMode' | 'jsonSchema' = 'jsonMode',
+    ) {
+      const { repairer, invoke, options } = offline(response, method)
+      const result = repairer.repair(
+        searchRequest,
+        candidate,
+        { issues: findings, needsRepair: true },
+        { onUsage: options.onUsage },
+      )
+      return { result, invoke, onUsage: options.onUsage }
+    }
+
+    it.each(['jsonMode', 'jsonSchema'] as const)(
+      'S3 只改正文，明确保留摘要，不生成可选编号 %s',
+      async (method) => {
+        const { title, blocks } = searchDraft.sections[0]!
+        const { result, invoke } = repair(
+          { replacements: [{ target: 'R1', content: { title, blocks } }], teachingSummary: null },
+          [history],
+          wrongHistory,
+          method,
+        )
+        expect(await result).toEqual(searchDraft)
+        const [[system, human]] = invoke.mock.calls[0]!
+        expect(JSON.parse(human.content)).toMatchObject({
+          targets: [{ target: 'R1', path: 'draft.sections.0', required: true, issues: [history] }],
+          summaryIssues: [],
+        })
+        expect(system.content).not.toContain('optional summary target')
+      },
+    )
+
+    it('正文与题目逆序返回，可联动修改摘要并保留示例引用', async () => {
+      const { result, invoke } = repair({ replacements: [second, first], teachingSummary: summary })
+      expect(await result).toEqual({
+        ...searchDraft,
+        teachingSummary: { ...summary, exampleBlockIds: ['latest'] },
+      })
+      expect(JSON.parse(invoke.mock.calls[0]![0][1].content).targets).toHaveLength(2)
+    })
+
+    it.each(['jsonMode', 'jsonSchema'] as const)(
+      '仅摘要被标记时使用空数组，摘要意见独立传递 %s',
+      async (method) => {
+        const { result, invoke } = repair(
+          { replacements: [], teachingSummary: summary },
+          [summaryIssue],
+          searchDraft,
+          method,
+        )
+        expect(await result).toEqual({
+          ...searchDraft,
+          teachingSummary: { ...summary, exampleBlockIds: ['latest'] },
+        })
+        expect(JSON.parse(invoke.mock.calls[0]![0][1].content)).toMatchObject({
+          targets: [],
+          summaryIssues: [summaryIssue],
+        })
+      },
+    )
+
+    it('仅改练习时引用摘要作为依据不授权改摘要', async () => {
+      const replacements = [{ ...second, target: 'R1' }]
+      await expect(
+        repair({ replacements, teachingSummary: summary }, [exercise], beyondScope).result,
+      ).rejects.toMatchObject({ code: 'MODEL_OUTPUT_INVALID', usage })
+      expect(
+        await repair({ replacements, teachingSummary: null }, [exercise], beyondScope).result,
+      ).toEqual(searchDraft)
+    })
+
+    it.each([
+      ['漏填摘要字段', { replacements: [first, second] }, issues],
+      ['摘要夹入替换列表', { replacements: [first, third], teachingSummary: null }, issues],
+      ['重复编号', { replacements: [first, first], teachingSummary: null }, issues],
+      [
+        '伪造示例引用',
+        { replacements: [first, second], teachingSummary: { ...summary, exampleBlockIds: [] } },
+        issues,
+      ],
+      [
+        '漏改被标记的摘要',
+        { replacements: [first, second], teachingSummary: null },
+        [...issues, summaryIssue],
+      ],
+      ['只改摘要时夹带正文', { replacements: [first], teachingSummary: summary }, [summaryIssue]],
+      ['只改摘要却返回空值', { replacements: [], teachingSummary: null }, [summaryIssue]],
+      [
+        '原样返回摘要',
+        {
+          replacements: [],
+          teachingSummary: { ...summary, progress: draft.teachingSummary.progress },
+        },
+        [summaryIssue],
+      ],
+    ] as const)('拒绝%s并保留用量', async (_, response, findings) => {
+      const { result, onUsage } = repair(response, [...findings])
+      const error = await result.catch((reason: Error & { usage?: unknown }) => reason)
+      expect(error).toMatchObject({ code: 'MODEL_OUTPUT_INVALID' })
+      expect(('usage' in error && error.usage) || onUsage.mock.calls[0]?.[0]).toEqual(usage)
+    })
+  })
 
   it.each(['jsonMode', 'jsonSchema'] as const)(
     '同题两条意见合并，返回逆序仍按编号还原，保留其他题、示例及原稿 %s',

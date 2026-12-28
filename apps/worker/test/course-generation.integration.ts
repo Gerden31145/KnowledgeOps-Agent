@@ -667,6 +667,7 @@ describe('M7 course learning package persistence', () => {
   }
   const { prompt, options, correctAnswer, explanation } = compactCourse.multipleChoice[0]!
   const patch = {
+    teachingSummary: null,
     replacements: [{ target: 'R1', content: { prompt, options, correctAnswer, explanation } }],
   }
   const raw = {
@@ -695,7 +696,8 @@ describe('M7 course learning package persistence', () => {
     ['course-review-v1', 'course-repair-v1'],
     ['course-review-v2', 'course-repair-v1'],
     ['course-review-v2', 'course-repair-v2'],
-  ] as const)('Q09 preserves frozen %s with %s', async (review, repair) => {
+    ['course-review-v3', 'course-repair-v2'],
+  ] as const)('Q10 preserves frozen %s with %s', async (review, repair) => {
     const { plan, userId } = await createCoursePlan()
     try {
       const { readyTaskIds } = await reviewedPlans.confirmPlan(plan.id, userId)
@@ -705,12 +707,18 @@ describe('M7 course learning package persistence', () => {
       const snapshot = courseContextSnapshotSchema.parse(run.contextSnapshot)
       expect(snapshot.reviewPolicy).toEqual({
         review: 'course-review-v3',
-        repair: 'course-repair-v2',
+        repair: 'course-repair-v3',
       })
       expect(
         courseContextSnapshotSchema.safeParse({
           ...snapshot,
           reviewPolicy: { review: 'course-review-v1', repair: 'course-repair-v2' },
+        }).success,
+      ).toBe(false)
+      expect(
+        courseContextSnapshotSchema.safeParse({
+          ...snapshot,
+          reviewPolicy: { review: 'course-review-v2', repair: 'course-repair-v3' },
         }).success,
       ).toBe(false)
       await database.courseGenerationRun.update({
@@ -731,10 +739,22 @@ describe('M7 course learning package persistence', () => {
         .fn()
         .mockResolvedValueOnce({ parsed: compactDraft, raw })
         .mockResolvedValueOnce({
-          parsed: { issues: [review === 'course-review-v1' ? legacy : numbered] },
+          parsed: {
+            issues: [
+              review === 'course-review-v1'
+                ? legacy
+                : review === 'course-review-v2'
+                  ? numbered
+                  : issue,
+            ],
+          },
           raw,
         })
-        .mockResolvedValueOnce({ parsed: repair === 'course-repair-v1' ? legacyPatch : patch, raw })
+        .mockResolvedValueOnce({
+          parsed:
+            repair === 'course-repair-v1' ? legacyPatch : { replacements: patch.replacements },
+          raw,
+        })
         .mockResolvedValueOnce({ parsed: { issues: [] }, raw })
       expect(await reviewedWorker(invoke).process(job)).toMatchObject({ status: 'SUCCEEDED' })
       expect(invoke).toHaveBeenCalledTimes(4)
@@ -832,6 +852,7 @@ describe('M7 course learning package persistence', () => {
         )
         if (repair) {
           const repairInput = JSON.parse(invoke.mock.calls[2]![0][1].content)
+          expect(repairInput.summaryIssues).toEqual([])
           expect(repairInput.targets).toHaveLength(1)
           expect(repairInput.targets[0]).toMatchObject({
             target: 'R1',
@@ -874,6 +895,50 @@ describe('M7 course learning package persistence', () => {
       }
     },
   )
+
+  it('Q10 rechecks and publishes a summary-only fix with the original example references', async () => {
+    const { plan, userId } = await createCoursePlan()
+    try {
+      const { readyTaskIds } = await reviewedPlans.confirmPlan(plan.id, userId)
+      const job = await reviewedRequests.request(readyTaskIds[0]!, userId)
+      const incorrect = structuredClone(compactCourse)
+      incorrect.teachingSummary.progress = 'Promise.then 同步执行回调。'
+      const problem = {
+        category: 'FACT_OR_CODE',
+        evidence: { ref: 'T02', quote: incorrect.teachingSummary.progress },
+        basis: null,
+        impact: '读者会误判日志顺序。',
+        repairGoal: '说明微任务的执行时机。',
+      }
+      const invoke = vi
+        .fn()
+        .mockResolvedValueOnce({ parsed: incorrect, raw })
+        .mockResolvedValueOnce({ parsed: { issues: [problem] }, raw })
+        .mockResolvedValueOnce({
+          parsed: { replacements: [], teachingSummary: compactCourse.teachingSummary },
+          raw,
+        })
+        .mockResolvedValueOnce({ parsed: { issues: [] }, raw })
+      expect(await reviewedWorker(invoke).process(job)).toMatchObject({ status: 'SUCCEEDED' })
+      expect(invoke).toHaveBeenCalledTimes(4)
+      expect(JSON.parse(invoke.mock.calls[2]![0][1].content)).toMatchObject({
+        targets: [],
+        summaryIssues: [{ evidence: { path: 'draft.teachingSummary.progress' } }],
+      })
+      expect(readReviewInput(invoke.mock.calls[3]![0][1].content).draft).toEqual(assembledCourse)
+      const run = await database.courseGenerationRun.findUniqueOrThrow({
+        where: { id: job.generationRunId },
+        include: { courseVersion: { include: { exerciseSet: true } } },
+      })
+      expect(run.courseVersion).toMatchObject({
+        content: { sections: assembledCourse.sections },
+        teachingSummary: assembledCourse.teachingSummary,
+        exerciseSet: { body: assembledCourse.exercises },
+      })
+    } finally {
+      await database.user.delete({ where: { id: userId } })
+    }
+  })
 
   it('Q04 compares the same out-of-scope question with and without review', async () => {
     const baseline = new PlanLifecycleRepository(
@@ -986,6 +1051,7 @@ describe('M7 course learning package persistence', () => {
     ['bad evidence', 2, 'MODEL_OUTPUT_INVALID'],
     ['review unavailable', 2, 'MODEL_UPSTREAM_ERROR'],
     ['bad repair', 3, 'MODEL_OUTPUT_INVALID'],
+    ['unauthorized summary', 3, 'MODEL_OUTPUT_INVALID'],
     ['incomplete repair', 3, 'MODEL_OUTPUT_INVALID'],
     ['no recheck budget', 3, 'MODEL_BUDGET_EXCEEDED'],
     ['stale recheck quote', 4, 'MODEL_OUTPUT_INVALID'],
@@ -1070,8 +1136,19 @@ describe('M7 course learning package persistence', () => {
         .mockResolvedValueOnce({
           parsed:
             mode === 'bad repair'
-              ? { replacements: [{ target: 'R2', content: patch.replacements[0]!.content }] }
-              : patch,
+              ? {
+                  ...patch,
+                  replacements: [{ target: 'R2', content: patch.replacements[0]!.content }],
+                }
+              : mode === 'unauthorized summary'
+                ? {
+                    ...patch,
+                    teachingSummary: {
+                      ...compactCourse.teachingSummary,
+                      progress: '未经授权修改摘要',
+                    },
+                  }
+                : patch,
           raw: mode === 'no recheck budget' ? exhausted : raw,
         })
         .mockImplementationOnce(async () => {
@@ -1116,6 +1193,7 @@ describe('M7 course learning package persistence', () => {
         mode === 'bad evidence' ||
         mode === 'stale recheck quote' ||
         mode === 'bad repair' ||
+        mode === 'unauthorized summary' ||
         mode === 'incomplete repair' ||
         mode === 'still blocking' ||
         mode === 'archive during recheck'
