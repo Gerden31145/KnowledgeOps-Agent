@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { compactCourse } from './fixtures/course-generation.js'
+import { effortTasks, effortOrder, effortJob, strategies } from './fixtures/m12-effort.js'
 import { bodyTasks, q12Tasks, reservedTasks } from './fixtures/m12-generation-inputs.js'
 import {
   assembleBody,
@@ -61,6 +62,51 @@ function fake(...outputs: unknown[]) {
   return http
 }
 afterEach(() => vi.unstubAllGlobals())
+describe('Q13 思考强度配对', () => {
+  it('留出题与反例分开，六种策略共用正文，每题最多八次调用', () => {
+    expect(hash(effortTasks)).toBe('8882a21643010cf5')
+    expect(effortTasks.slice(0, 20).map(({ request }) => request)).toEqual(
+      reservedTasks.map((t) => t.request),
+    )
+    expect(effortTasks.slice(20).map((t) => t.label)).toEqual(['N5', 'N14', 'N20', 'N25', 'N30'])
+    const all = new Set(Object.values(strategies).flat())
+    expect(all.size * effortTasks.length).toBe(200)
+    for (const i of effortTasks.keys()) {
+      const order = effortOrder(i)
+      expect(order).toHaveLength(8)
+      expect(new Set(order)).toEqual(all)
+      for (const route of Object.values(strategies)) {
+        if (route.length === 1) continue
+        const [parent, child] = route
+        expect(effortJob(child).parent).toBe(parent)
+        expect(order.indexOf(parent)).toBeLessThan(order.indexOf(child))
+      }
+    }
+  })
+
+  it.each(['A', 'J', 'C'] as const)('%s 两档请求仅改变 reasoning_effort', async (step) => {
+    const output =
+      step === 'A'
+        ? compactCourse
+        : step === 'C'
+          ? original
+          : JSON.parse(transitionProtocols.J.prompt.split('\n').at(-1)!)
+    const http = fake(output, output)
+    for (const effort of ['low', 'high'] as const) {
+      await generateStep(
+        config,
+        request,
+        step,
+        { maxOutputTokens: 16384 },
+        step === 'C' ? body : undefined,
+        effort,
+      )
+    }
+    const [low, high] = http.mock.calls.map(([, init]) => JSON.parse(String(init.body)))
+    expect(low.reasoning_effort).toBe('low')
+    expect(high).toEqual({ ...low, reasoning_effort: 'high' })
+  })
+})
 describe('Q12 小节切换', () => {
   const md = [
     '## 第一节',

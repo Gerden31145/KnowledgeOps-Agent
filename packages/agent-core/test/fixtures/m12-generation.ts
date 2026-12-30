@@ -187,9 +187,17 @@ export async function generateStep(
   step: Step | BodyGroup | 'H' | 'J',
   options: CourseGenerationOptions,
   body?: Body,
+  effort?: 'low' | 'high',
 ) {
+  // Q13 only varies the transport parameter. Keep model metadata in the learner payload identical.
+  const factory: typeof createOpenAiChatModel = effort
+    ? (input) => createOpenAiChatModel({ ...input, reasoningEffort: effort })
+    : createOpenAiChatModel
   if (step === 'A') {
-    const { candidate } = await new LangChainCourseGenerator(config).generate(request, options)
+    const { candidate } = await new LangChainCourseGenerator(config, factory).generate(
+      request,
+      options,
+    )
     return parseCourseDraft(parseCourseRequest(request), candidate)
   }
   const { schema, prompt } =
@@ -201,7 +209,7 @@ export async function generateStep(
   const payload = step === 'C' || step === 'D' ? { ...request, ...bodySchema.parse(body) } : request
   const { candidate } = await invokeCourseModel(
     config,
-    createOpenAiChatModel,
+    factory,
     {
       model: request.model,
       name: 'knowledgeops_course_generation',
