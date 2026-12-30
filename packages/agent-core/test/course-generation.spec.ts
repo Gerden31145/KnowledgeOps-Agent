@@ -135,7 +135,7 @@ describe('course learning package generation', () => {
     )
   })
 
-  it('allows three ordered references but rejects four even if all four blocks exist', async () => {
+  it('v5 allows three ordered references but rejects four even if all four blocks exist', async () => {
     const candidate = structuredClone(continuousCourse)
     for (const id of ['first', 'second', 'third'])
       candidate.sections[0]!.blocks.push({

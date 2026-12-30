@@ -1,9 +1,10 @@
 import {
   CourseGenerationModelError,
   InvalidCourseGenerationOutputError,
-  InvalidCourseGenerationRequestError,
   generateCourseCandidate,
   type CourseGenerationPort,
+  type LangChainCourseReviewer,
+  type LangChainCourseRepairer,
 } from '@knowledgeops/agent-core'
 import {
   isPlanGenerationRunTerminalState,
@@ -11,8 +12,11 @@ import {
   type PlanGenerationRunState,
 } from '@knowledgeops/contracts'
 
-import { buildModelAccounting, readModelUsageFromError } from '../model-accounting.js'
-import { CourseGenerationRunRepository } from './course-generation-run.repository.js'
+import { CourseCallError, CourseCallLedger, courseErrorCode } from './course-call-ledger.js'
+import {
+  CourseGenerationRunRepository,
+  type ClaimedCourseGenerationRun,
+} from './course-generation-run.repository.js'
 import { FinalizeCourseGenerationRun } from './finalize-course-generation-run.js'
 
 export type CourseGenerationJobResult =
@@ -30,8 +34,65 @@ export class CourseGenerationJobProcessor {
     private readonly repository: CourseGenerationRunRepository,
     private readonly generator: CourseGenerationPort,
     private readonly finalizer: FinalizeCourseGenerationRun,
+    private readonly quality?: {
+      reviewer: Pick<LangChainCourseReviewer, 'review'>
+      repairer: Pick<LangChainCourseRepairer, 'repair'>
+    },
     private readonly clock: () => Date = () => new Date(),
   ) {}
+
+  private async prepareCandidate(
+    { request, budget, reviewPolicy }: ClaimedCourseGenerationRun,
+    ledger: CourseCallLedger,
+    signal?: AbortSignal,
+  ) {
+    const quality = this.quality
+    if (budget.maxCalls !== 1 && (!quality || !reviewPolicy))
+      throw new CourseCallError('MODEL_CONFIGURATION_ERROR')
+    const draft = await ledger.call(
+      'DRAFT',
+      (options) => generateCourseCandidate(this.generator, request, options),
+      signal,
+    )
+    if (!quality || !reviewPolicy || budget.maxCalls === 1) return draft
+
+    const review = await ledger.call(
+      'REVIEW',
+      async (options) => {
+        const report = await quality.reviewer.review(request, draft, {
+          ...options,
+          reviewVersion: reviewPolicy.review,
+        })
+        options.onReview(report.needsRepair)
+        return report
+      },
+      signal,
+    )
+    if (!review.needsRepair) return draft
+
+    const repaired = await ledger.call(
+      'REPAIR',
+      (options) =>
+        quality.repairer.repair(request, draft, review, {
+          ...options,
+          repairVersion: reviewPolicy.repair,
+        }),
+      signal,
+    )
+    await ledger.call(
+      'RECHECK',
+      async (options) => {
+        const report = await quality.reviewer.review(request, repaired, {
+          ...options,
+          reviewVersion: reviewPolicy.review,
+        })
+        options.onReview(report.needsRepair)
+        if (report.needsRepair) throw new CourseCallError('COURSE_REVIEW_REJECTED')
+      },
+      signal,
+    )
+    return repaired
+  }
 
   async process(
     payload: CourseGenerationRequestedEventPayload,
@@ -44,27 +105,24 @@ export class CourseGenerationJobProcessor {
     if (claimed.status !== 'CLAIMED')
       return { generationRunId: payload.generationRunId, ...claimed }
 
-    const timeout = AbortSignal.timeout(
-      Math.max(1, claimed.run.deadlineAt.getTime() - this.clock().getTime()),
+    const ledger = new CourseCallLedger(
+      claimed.run.budget,
+      claimed.run.request.model.pricing ?? null,
+      claimed.run.deadlineAt,
+      (accounting) => this.repository.saveAccounting(claimed.run, accounting),
+      this.clock,
     )
-    const combined = signal ? AbortSignal.any([timeout, signal]) : timeout
-    let usage: Parameters<typeof buildModelAccounting>[0] = null
-    const pricing = claimed.run.request.model.pricing ?? null
     try {
-      const candidate = await generateCourseCandidate(this.generator, claimed.run.request, {
-        signal: combined,
-        onUsage: (value) => {
-          usage = value
-        },
-      })
+      const candidate = await this.prepareCandidate(claimed.run, ledger, signal)
+      if (signal?.aborted) throw new CourseCallError('MODEL_ABORTED')
       const finishedAt = this.clock()
-      if (finishedAt >= claimed.run.deadlineAt) throw new CourseGenerationDeadlineError()
+      if (finishedAt >= claimed.run.deadlineAt) throw new CourseCallError('RUN_DEADLINE_EXCEEDED')
       const finalized = await this.finalizer.execute({
         candidate,
         expectedRunVersion: claimed.run.expectedVersion,
         finishedAt,
         generationRunId: claimed.run.generationRunId,
-        accounting: buildModelAccounting(usage, pricing),
+        accounting: ledger.snapshot(),
       })
       if (finalized.status === 'FINALIZED')
         return {
@@ -82,7 +140,7 @@ export class CourseGenerationJobProcessor {
       }
     } catch (error: unknown) {
       const timedOut =
-        error instanceof CourseGenerationDeadlineError || this.clock() >= claimed.run.deadlineAt
+        courseErrorCode(error) === 'RUN_DEADLINE_EXCEEDED' || this.clock() >= claimed.run.deadlineAt
       const failure = timedOut
         ? { code: 'RUN_DEADLINE_EXCEEDED', message: 'Course generation exceeded its deadline' }
         : error instanceof CourseGenerationModelError
@@ -93,19 +151,14 @@ export class CourseGenerationJobProcessor {
                 message: 'Invalid course learning package',
                 diagnostic: error.diagnostic,
               }
-            : error instanceof InvalidCourseGenerationRequestError
-              ? {
-                  code: 'COURSE_GENERATION_REQUEST_INVALID',
-                  message: 'Invalid course generation input',
-                }
-              : { code: 'INTERNAL_ERROR', message: 'Course generation failed unexpectedly' }
+            : { code: courseErrorCode(error), message: 'Course generation could not complete' }
       const recorded = await this.repository.recordFailure(
         claimed.run.generationRunId,
         claimed.run.expectedVersion,
         { ...failure, status: timedOut ? 'TIMED_OUT' : 'FAILED' },
         this.clock(),
         false,
-        buildModelAccounting(usage ?? readModelUsageFromError(error), pricing),
+        ledger.snapshot(),
       )
       if (recorded.status === 'SKIPPED')
         return {
@@ -123,5 +176,3 @@ export class CourseGenerationJobProcessor {
     }
   }
 }
-
-class CourseGenerationDeadlineError extends Error {}

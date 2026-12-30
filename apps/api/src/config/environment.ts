@@ -88,6 +88,10 @@ const apiEnvironmentSchema = z
       .enum(['false', 'true'])
       .default('false')
       .transform((value) => value === 'true'),
+    COURSE_REVIEW_ENABLED: z
+      .enum(['false', 'true'])
+      .default('false')
+      .transform((value) => value === 'true'),
     COURSE_GENERATION_TIMEOUT_MS: z.coerce
       .number()
       .int()
@@ -133,6 +137,17 @@ const apiEnvironmentSchema = z
     ),
   })
   .superRefine((environment, context) => {
+    if (
+      environment.COURSE_REVIEW_ENABLED &&
+      (!environment.CONTINUOUS_COURSES ||
+        environment.PLAN_GENERATION_MODELS_JSON.some((model) => !model.pricing))
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['COURSE_REVIEW_ENABLED'],
+        message: 'Review requires v5 courses and pricing for every configured model',
+      })
+    }
     if (
       !planSchemaFor({
         promptVersion: environment.PLAN_GENERATION_PROMPT_VERSION,

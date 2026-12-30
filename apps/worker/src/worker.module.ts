@@ -1,6 +1,8 @@
 import {
   LangChainCourseExerciseVerifier,
   LangChainCourseGenerator,
+  LangChainCourseReviewer,
+  LangChainCourseRepairer,
   LangChainCourseQuestionAnswering,
   LangChainPlanGenerator,
   LangChainNoteVerifier,
@@ -156,16 +158,22 @@ const courseGenerationRunRepositoryProvider: Provider<CourseGenerationRunReposit
 const courseGenerationJobProcessorProvider: Provider<CourseGenerationJobProcessor> = {
   provide: CourseGenerationJobProcessor,
   inject: [DatabaseService, WORKER_ENVIRONMENT],
-  useFactory: (database: DatabaseService, environment: WorkerEnvironment) =>
-    new CourseGenerationJobProcessor(
+  useFactory: (database: DatabaseService, environment: WorkerEnvironment) => {
+    const configuration = {
+      structuredOutputMethod: environment.PLAN_GENERATION_OUTPUT_METHOD,
+      ...(environment.OPENAI_API_KEY ? { apiKey: environment.OPENAI_API_KEY } : {}),
+      ...(environment.OPENAI_BASE_URL ? { baseUrl: environment.OPENAI_BASE_URL } : {}),
+    }
+    return new CourseGenerationJobProcessor(
       new CourseGenerationRunRepository(database.client, environment.APP_VERSION),
-      new LangChainCourseGenerator({
-        structuredOutputMethod: environment.PLAN_GENERATION_OUTPUT_METHOD,
-        ...(environment.OPENAI_API_KEY ? { apiKey: environment.OPENAI_API_KEY } : {}),
-        ...(environment.OPENAI_BASE_URL ? { baseUrl: environment.OPENAI_BASE_URL } : {}),
-      }),
+      new LangChainCourseGenerator(configuration),
       new FinalizeCourseGenerationRun(database.client, environment.APP_VERSION),
-    ),
+      {
+        reviewer: new LangChainCourseReviewer(configuration),
+        repairer: new LangChainCourseRepairer(configuration),
+      },
+    )
+  },
 }
 const courseQuestionRepositoryProvider: Provider<CourseQuestionExecutionRepository> = {
   provide: CourseQuestionExecutionRepository,

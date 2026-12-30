@@ -53,6 +53,33 @@ describe('API environment', () => {
     expect(() => readApiEnvironment({ CONTINUOUS_COURSES: '1' })).toThrow('CONTINUOUS_COURSES')
   })
 
+  it('requires a priced v5 configuration to enable course review explicitly', () => {
+    const config = { COURSE_REVIEW_ENABLED: 'true', CONTINUOUS_COURSES: 'true' }
+    expect(readApiEnvironment({}).COURSE_REVIEW_ENABLED).toBe(false)
+    expect(() => readApiEnvironment(config)).toThrow('COURSE_REVIEW_ENABLED')
+    const priced = {
+      ...config,
+      PLAN_GENERATION_MODELS_JSON: JSON.stringify([
+        {
+          id: 'priced',
+          model: 'test',
+          pricing: {
+            currency: 'CNY',
+            inputMicrounitsPerMillionTokens: 2,
+            outputMicrounitsPerMillionTokens: 4,
+          },
+        },
+      ]),
+    }
+    expect(readApiEnvironment(priced).COURSE_REVIEW_ENABLED).toBe(true)
+    expect(() => readApiEnvironment({ ...priced, CONTINUOUS_COURSES: 'false' })).toThrow(
+      'COURSE_REVIEW_ENABLED',
+    )
+    expect(() => readApiEnvironment({ ...priced, COURSE_REVIEW_ENABLED: '1' })).toThrow(
+      'COURSE_REVIEW_ENABLED',
+    )
+  })
+
   it('uses independent deadlines for plan and course generation', () => {
     const environment = readApiEnvironment({})
     expect(environment.PLAN_GENERATION_TIMEOUT_MS).toBe(180_000)

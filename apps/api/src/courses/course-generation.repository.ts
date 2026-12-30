@@ -1,7 +1,10 @@
 import {
-  CONTINUOUS_COURSE_VERSIONS,
+  COMPACT_COURSE_VERSIONS,
+  COURSE_REVIEW_POLICY,
   courseContextSnapshotSchema,
   courseGenerationRequestSchema,
+  singleCourseBudget,
+  reviewedCourseBudget,
 } from '@knowledgeops/agent-core'
 import {
   COURSE_GENERATION_OUTPUT_SCHEMA_VERSION,
@@ -29,6 +32,7 @@ export async function requestCourseGenerationForTask(
   retryOfRunId?: string,
   models: ApiEnvironment['PLAN_GENERATION_MODELS_JSON'] = [],
   continuous = false,
+  reviewEnabled = false,
 ): Promise<CourseGenerationAcceptedResponse> {
   const task = await tx.task.findUnique({
     where: { id: taskId },
@@ -117,6 +121,17 @@ export async function requestCourseGenerationForTask(
   const model = plan.generationRun
   if (!model) throw new InvalidPlanLifecycleStateError('The plan has no frozen model configuration')
   const pricing = readPlanGenerationModelPricing(models, model.modelCatalogId)
+  if (
+    reviewEnabled &&
+    (!continuous ||
+      !pricing ||
+      !models.some((entry) => entry.id === model.modelCatalogId && entry.model === model.modelName))
+  )
+    throw new InvalidPlanLifecycleStateError('Course review requires a priced v5 model')
+  const budget =
+    reviewEnabled && pricing
+      ? reviewedCourseBudget(pricing, timeoutMs)
+      : singleCourseBudget(pricing)
   const masteries = await tx.knowledgeMastery.findMany({
     where: {
       userId: task.stage.plan.goal.userId,
@@ -144,8 +159,9 @@ export async function requestCourseGenerationForTask(
   // Only new runs read the feature flag. Workers use the versions persisted below.
   const generationInput = continuous
     ? {
-        ...CONTINUOUS_COURSE_VERSIONS,
+        ...COMPACT_COURSE_VERSIONS,
         contextSnapshot: courseContextSnapshotSchema.parse({
+          ...(reviewEnabled ? { reviewPolicy: COURSE_REVIEW_POLICY } : {}),
           goal: { title: plan.goal.title, currentLevel: plan.goal.currentLevel },
           course: {
             taskId,
@@ -180,6 +196,7 @@ export async function requestCourseGenerationForTask(
       modelName: model.modelName,
       modelReasoningEffort: model.modelReasoningEffort,
       ...(pricing ? { pricingSnapshot: pricing } : {}),
+      modelAccounting: { budget, attempts: [] },
       ...generationInput,
       profileSnapshot,
       deadlineAt: new Date(now.getTime() + timeoutMs),
@@ -212,6 +229,7 @@ export class CourseGenerationRepository {
     private readonly clock: () => Date = () => new Date(),
     private readonly models: ApiEnvironment['PLAN_GENERATION_MODELS_JSON'] = [],
     private readonly continuous = false,
+    private readonly reviewEnabled = false,
   ) {}
 
   async request(
@@ -234,6 +252,7 @@ export class CourseGenerationRepository {
         retryOfRunId,
         this.models,
         this.continuous,
+        this.reviewEnabled,
       )
     })
   }

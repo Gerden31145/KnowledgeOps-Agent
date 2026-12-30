@@ -1,5 +1,6 @@
 import {
   InvalidCourseGenerationRequestError,
+  courseContextSnapshotSchema,
   type CourseGenerationOutput,
 } from '@knowledgeops/agent-core'
 import type { PlanGenerationRunState } from '@knowledgeops/contracts'
@@ -7,6 +8,7 @@ import { recordProductEvent, type DatabaseClient } from '@knowledgeops/database'
 
 import { buildModelAccounting, type ModelAccounting } from '../model-accounting.js'
 import { json } from './course-generation-run.repository.js'
+import { CourseCallError, passedCourseReview } from './course-call-ledger.js'
 
 export interface FinalizeCourseGenerationRunCommand {
   candidate: CourseGenerationOutput
@@ -37,6 +39,8 @@ export class FinalizeCourseGenerationRun {
           status: true,
           version: true,
           deadlineAt: true,
+          contextSnapshot: true,
+          modelAccounting: true,
           courseId: true,
           course: {
             select: {
@@ -60,6 +64,12 @@ export class FinalizeCourseGenerationRun {
         run.deadlineAt <= command.finishedAt
       )
         return { status: 'SKIPPED', runStatus: run?.status ?? 'FAILED' }
+
+      const reviewRequired =
+        run.contextSnapshot !== null &&
+        courseContextSnapshotSchema.parse(run.contextSnapshot).reviewPolicy
+      if (reviewRequired && !passedCourseReview(run.modelAccounting))
+        throw new CourseCallError('COURSE_REVIEW_REQUIRED')
 
       // Serialize publication with archiving, including an archive during the model call.
       const [plan] = await tx.$queryRaw<{ status: string }[]>`
@@ -89,7 +99,10 @@ export class FinalizeCourseGenerationRun {
           errorMessage: null,
           finishedAt: command.finishedAt,
           appVersion: this.appVersion,
-          modelAccounting: command.accounting ?? buildModelAccounting(null, null),
+          // Keep the exact ledger checked above. A caller cannot replace its review decision.
+          ...(!reviewRequired
+            ? { modelAccounting: command.accounting ?? buildModelAccounting(null, null) }
+            : {}),
           course: { update: { status: 'READY' } },
         },
       })

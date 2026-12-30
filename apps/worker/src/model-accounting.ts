@@ -1,4 +1,4 @@
-import { modelUsageSchema, type ModelUsage } from '@knowledgeops/agent-core'
+import { estimateModelCost, modelUsageSchema, type ModelUsage } from '@knowledgeops/agent-core'
 import { modelPricingSchema, type ModelPricing } from '@knowledgeops/contracts'
 import { z } from 'zod'
 
@@ -11,7 +11,12 @@ export const modelAccountingSchema = z
     costMicrounits: integerSchema.nullable(),
     usageComplete: z.boolean(),
     warnings: z.array(
-      z.enum(['MODEL_USAGE_UNKNOWN', 'MODEL_PRICING_UNKNOWN', 'MODEL_ACCOUNTING_INVALID']),
+      z.enum([
+        'MODEL_USAGE_UNKNOWN',
+        'MODEL_PRICING_UNKNOWN',
+        'MODEL_ACCOUNTING_INVALID',
+        'MODEL_BUDGET_EXCEEDED',
+      ]),
     ),
   })
   .strict()
@@ -25,7 +30,7 @@ export function buildModelAccounting(
   const warnings: ModelAccounting['warnings'] = []
   if (!usage) warnings.push('MODEL_USAGE_UNKNOWN')
   if (!pricing) warnings.push('MODEL_PRICING_UNKNOWN')
-  const costMicrounits = usage && pricing ? costOf(usage, pricing) : null
+  const costMicrounits = usage && pricing ? estimateModelCost(usage, pricing) : null
   if (usage && pricing && costMicrounits === null) warnings.push('MODEL_ACCOUNTING_INVALID')
   return {
     usage,
@@ -45,12 +50,4 @@ export function readModelUsageFromError(error: unknown): ModelUsage | null {
   if (typeof error !== 'object' || error === null || !('usage' in error)) return null
   const parsed = modelUsageSchema.safeParse(error.usage)
   return parsed.success ? parsed.data : null
-}
-
-function costOf(usage: ModelUsage, pricing: ModelPricing): number | null {
-  const numerator =
-    BigInt(usage.inputTokens) * BigInt(pricing.inputMicrounitsPerMillionTokens) +
-    BigInt(usage.outputTokens) * BigInt(pricing.outputMicrounitsPerMillionTokens)
-  const cost = (numerator + 999_999n) / 1_000_000n
-  return cost <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(cost) : null
 }

@@ -23,6 +23,7 @@ import { CourseQuestionService } from './course-question.service.js'
           () => new Date(),
           environment.PLAN_GENERATION_MODELS_JSON,
           environment.CONTINUOUS_COURSES,
+          environment.COURSE_REVIEW_ENABLED,
         ),
     },
     {

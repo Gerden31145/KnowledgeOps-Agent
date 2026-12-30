@@ -123,3 +123,46 @@ export const continuousCourse = {
   },
   exercises: validCourseLearningPackage.exercises,
 }
+
+const { multipleChoice, followUp } = continuousCourse.exercises
+export const compactCourse = {
+  sections: continuousCourse.sections.map(({ title, blocks }) => ({
+    title,
+    blocks: blocks.map((block) =>
+      block.type === 'code'
+        ? { type: block.type, language: block.language, code: block.code, reuse: true }
+        : block,
+    ),
+  })),
+  teachingSummary: {
+    concepts: continuousCourse.teachingSummary.concepts,
+    progress: continuousCourse.teachingSummary.progress,
+    openProblem: continuousCourse.teachingSummary.openProblem,
+  },
+  multipleChoice: multipleChoice.map(({ knowledgePointId, prompt, options, explanation }) => ({
+    knowledgePointId,
+    prompt,
+    explanation,
+    options: { A: options[0]!.text, B: options[1]!.text, C: options[2]!.text, D: options[3]!.text },
+    correctAnswer: 'A',
+  })),
+  followUp: {
+    knowledgePointIds: followUp.knowledgePointIds,
+    prompt: followUp.prompt,
+    rubric: followUp.rubric,
+    referenceAnswer: followUp.referenceAnswer,
+  },
+}
+
+export const assembledCourse = {
+  sections: continuousCourse.sections.map(({ blocks, title }, i) => ({
+    id: `section-${i + 1}`,
+    title,
+    blocks: blocks.map((block) => (block.type === 'code' ? { ...block, id: 'code-1' } : block)),
+  })),
+  teachingSummary: { ...continuousCourse.teachingSummary, exampleBlockIds: ['code-1'] },
+  exercises: {
+    multipleChoice: multipleChoice.map((item, i) => ({ ...item, id: `choice-${i + 1}` })),
+    followUp,
+  },
+}

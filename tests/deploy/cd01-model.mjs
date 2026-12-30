@@ -76,6 +76,47 @@ export const course = {
   },
 }
 
+export const compactCourse = {
+  sections: course.sections.map(({ title, blocks }) => ({
+    title,
+    blocks: [
+      ...blocks.map((block) =>
+        block.type === 'code'
+          ? { type: block.type, language: block.language, code: block.code, reuse: true }
+          : block,
+      ),
+      ...blocks
+        .filter((block) => block.type === 'code')
+        .map((block) => ({
+          type: 'code',
+          language: 'shell',
+          code: block.id === 'build' ? 'docker image ls' : 'docker ps',
+          reuse: true,
+        })),
+    ],
+  })),
+  teachingSummary: {
+    concepts: course.teachingSummary.concepts,
+    progress: course.teachingSummary.progress,
+    openProblem: course.teachingSummary.openProblem,
+  },
+  multipleChoice: course.exercises.multipleChoice.map(
+    ({ knowledgePointId, prompt, explanation }) => ({
+      knowledgePointId,
+      prompt,
+      explanation,
+      options: { A: 'a', B: 'b', C: 'c', D: 'd' },
+      correctAnswer: 'A',
+    }),
+  ),
+  followUp: {
+    knowledgePointIds: course.exercises.followUp.knowledgePointIds,
+    prompt: course.exercises.followUp.prompt,
+    rubric: course.exercises.followUp.rubric,
+    referenceAnswer: course.exercises.followUp.referenceAnswer,
+  },
+}
+
 export function createModelServer() {
   let calls = 0
   return createServer(async (request, response) => {
@@ -115,13 +156,22 @@ export function createModelServer() {
           )
         )
           throw new Error('Expected only the selected lesson material')
-      } else if (data.course && data.context?.scenario !== plan.scenarios[0].description)
+      } else if (
+        data.course &&
+        (data.context?.scenario?.text ?? data.context?.scenario) !== plan.scenarios[0].description
+      )
         throw new Error('Expected a frozen course context')
+      else if (data.course && (input.max_tokens ?? input.max_completion_tokens) !== 16_384)
+        throw new Error('Missing course output allowance')
       const candidate = question
         ? { answer: 'Synthetic explanation of the selected code.' }
-        : data.course
-          ? course
-          : plan
+        : data.draft
+          ? reviewOrRepair(data)
+          : data.course
+            ? data.model.promptVersion === 'course-generation-v6'
+              ? compactCourse
+              : course
+            : plan
       calls += 1
       response.end(
         JSON.stringify({
@@ -144,6 +194,61 @@ export function createModelServer() {
       response.writeHead(400).end(JSON.stringify({ error: 'Invalid fixture request' }))
     }
   })
+}
+
+const buildPrompt = 'What command builds an image from a Dockerfile?'
+const runPrompt = 'What command starts a new container from an image?'
+
+function reviewOrRepair({ draft, targets, summaryIssues }) {
+  const [first, , third] = draft.exercises.multipleChoice
+  if (targets) {
+    if (
+      !Array.isArray(summaryIssues) ||
+      summaryIssues.length !== 0 ||
+      targets.length !== 2 ||
+      targets[0].target !== 'R1' ||
+      targets[0].path !== 'draft.exercises.multipleChoice.0' ||
+      targets[0].issues[0].evidence.quote !== first.prompt ||
+      targets[1].target !== 'R2' ||
+      targets[1].path !== 'draft.exercises.multipleChoice.2' ||
+      targets[1].issues[0].evidence.quote !== third.prompt
+    )
+      throw new Error('Expected only the two flagged questions')
+    const options = { A: 'docker build', B: 'docker run', C: 'docker ps', D: 'docker stop' }
+    return {
+      teachingSummary: null,
+      replacements: [
+        {
+          target: 'R2',
+          content: {
+            prompt: runPrompt,
+            options,
+            correctAnswer: 'B',
+            explanation: 'docker run creates and starts a container.',
+          },
+        },
+        {
+          target: 'R1',
+          content: {
+            prompt: buildPrompt,
+            options,
+            correctAnswer: 'A',
+            explanation: 'docker build reads the Dockerfile.',
+          },
+        },
+      ],
+    }
+  }
+  if (first.prompt.text === buildPrompt && third.prompt.text === runPrompt) return { issues: [] }
+  return {
+    issues: [first, third].map(({ prompt }, i) => ({
+      category: 'EXERCISE',
+      evidence: { ref: prompt.ref, quote: prompt.text },
+      basis: null,
+      impact: 'A placeholder cannot assess the lesson.',
+      repairGoal: i ? 'Ask about the run command.' : 'Ask about the build command.',
+    })),
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -27,6 +27,27 @@ export const CONTINUOUS_COURSE_VERSIONS = {
   outputSchemaVersion: 'course-generation-output-v3',
 } as const
 
+// Queued v5 calls retain the original structured output contract, including repairs.
+export const V5_MAX_SUMMARY_EXAMPLES = 3
+export const v5TeachingSummarySchema = teachingSummarySchema.extend({
+  exampleBlockIds: teachingSummarySchema.shape.exampleBlockIds.max(V5_MAX_SUMMARY_EXAMPLES),
+})
+const v5CourseSchema = continuousCoursePackageSchema.safeExtend({
+  teachingSummary: v5TeachingSummarySchema,
+})
+
+export const COMPACT_COURSE_VERSIONS = {
+  promptVersion: 'course-generation-v6',
+  outputSchemaVersion: 'course-generation-output-v4',
+} as const
+
+export function requiresCourseContext(promptVersion: string) {
+  return (
+    promptVersion === CONTINUOUS_COURSE_VERSIONS.promptVersion ||
+    promptVersion === COMPACT_COURSE_VERSIONS.promptVersion
+  )
+}
+
 export const MAX_PREVIOUS_COURSES = 2
 export const MAX_EXAMPLE_LENGTH = 1200
 export const MAX_TOTAL_EXAMPLE_LENGTH = 2400
@@ -120,9 +141,33 @@ const baseRequestSchema = z
   })
   .strict()
 
+export const COURSE_REVIEW_POLICY = {
+  review: 'course-review-v3',
+  repair: 'course-repair-v3',
+} as const
+
+const reviewPolicySchema = z.union([
+  z.strictObject({
+    review: z.enum(['course-review-v1', 'course-review-v2']),
+    repair: z.literal('course-repair-v1'),
+  }),
+  z.strictObject({
+    review: z.enum(['course-review-v2', 'course-review-v3']),
+    repair: z.literal('course-repair-v2'),
+  }),
+  z.strictObject({
+    review: z.literal(COURSE_REVIEW_POLICY.review),
+    repair: z.literal(COURSE_REVIEW_POLICY.repair),
+  }),
+])
+export type CourseReviewPolicy = z.infer<typeof reviewPolicySchema>
+
 export const courseContextSnapshotSchema = baseRequestSchema
   .pick({ goal: true, course: true })
-  .extend({ context: courseContextSchema })
+  .extend({
+    context: courseContextSchema,
+    reviewPolicy: reviewPolicySchema.optional(),
+  })
 
 export const courseGenerationRequestSchema = baseRequestSchema
   .extend({
@@ -130,13 +175,13 @@ export const courseGenerationRequestSchema = baseRequestSchema
   })
   .refine(
     (request) =>
-      (request.model.promptVersion === CONTINUOUS_COURSE_VERSIONS.promptVersion) ===
-      (request.context !== undefined),
-    'Only v5 requires frozen course context',
+      requiresCourseContext(request.model.promptVersion) === (request.context !== undefined),
+    'Frozen context is required only for continuous courses',
   )
 
 export interface CourseGenerationOptions {
   signal?: AbortSignal
+  maxOutputTokens?: number
   onUsage?: (usage: ModelUsage | null) => void
 }
 
@@ -188,10 +233,25 @@ const courseFields = new Set([
   'options',
   'text',
   'correctOptionId',
+  'correctAnswer',
+  'reuse',
   'followUp',
   'knowledgePointIds',
   'rubric',
   'referenceAnswer',
+  'issues',
+  'category',
+  'severity',
+  'evidence',
+  'basis',
+  'path',
+  'ref',
+  'quote',
+  'impact',
+  'repairGoal',
+  'replacements',
+  'target',
+  'content',
 ])
 
 export function courseSchemaDiagnostic(error: z.core.$ZodError): CourseOutputDiagnostic {
@@ -223,6 +283,11 @@ export function courseGenerationSchemaFor(model: CourseGenerationRequest['model'
     model.promptVersion === CONTINUOUS_COURSE_VERSIONS.promptVersion &&
     model.outputSchemaVersion === CONTINUOUS_COURSE_VERSIONS.outputSchemaVersion
   )
+    return v5CourseSchema
+  if (
+    model.promptVersion === COMPACT_COURSE_VERSIONS.promptVersion &&
+    model.outputSchemaVersion === COMPACT_COURSE_VERSIONS.outputSchemaVersion
+  )
     return continuousCoursePackageSchema
   if (
     ['course-generation-v3', COURSE_GENERATION_PROMPT_VERSION].includes(model.promptVersion) &&
@@ -237,25 +302,23 @@ export function courseGenerationSchemaFor(model: CourseGenerationRequest['model'
   return null
 }
 
-export async function generateCourseCandidate(
-  port: CourseGenerationPort,
-  request: unknown,
-  options?: CourseGenerationOptions,
-): Promise<CourseGenerationOutput> {
+export function parseCourseRequest(request: unknown) {
   const parsedRequest = courseGenerationRequestSchema.safeParse(request)
   if (!parsedRequest.success) throw new InvalidCourseGenerationRequestError()
   const schema = courseGenerationSchemaFor(parsedRequest.data.model)
   if (!schema) throw new InvalidCourseGenerationRequestError()
+  return { request: parsedRequest.data, schema }
+}
 
-  const response = unwrapModelCallResponse(await port.generate(parsedRequest.data, options))
-  options?.onUsage?.(response.usage)
-  const parsedCandidate = schema.safeParse(response.candidate)
+export function parseCourseDraft(
+  { request, schema }: ReturnType<typeof parseCourseRequest>,
+  candidate: unknown,
+): CourseGenerationOutput {
+  const parsedCandidate = schema.safeParse(candidate)
   if (!parsedCandidate.success)
     throw new InvalidCourseGenerationOutputError(courseSchemaDiagnostic(parsedCandidate.error))
 
-  const knowledgePointIds = new Set(
-    parsedRequest.data.course.knowledgePoints.map((point) => point.id),
-  )
+  const knowledgePointIds = new Set(request.course.knowledgePoints.map((point) => point.id))
   const referencedIds = [
     ...parsedCandidate.data.exercises.multipleChoice.map((question) => question.knowledgePointId),
     ...parsedCandidate.data.exercises.followUp.knowledgePointIds,
@@ -264,4 +327,15 @@ export async function generateCourseCandidate(
     throw new InvalidCourseGenerationOutputError({ failureType: 'KNOWLEDGE_REFERENCE' })
 
   return parsedCandidate.data
+}
+
+export async function generateCourseCandidate(
+  port: CourseGenerationPort,
+  request: unknown,
+  options?: CourseGenerationOptions,
+): Promise<CourseGenerationOutput> {
+  const parsed = parseCourseRequest(request)
+  const response = unwrapModelCallResponse(await port.generate(parsed.request, options))
+  options?.onUsage?.(response.usage)
+  return parseCourseDraft(parsed, response.candidate)
 }

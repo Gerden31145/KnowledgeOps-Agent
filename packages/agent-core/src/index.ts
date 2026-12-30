@@ -1,10 +1,17 @@
 export {
+  estimateModelCost,
   modelUsageSchema,
   readLangChainModelUsage,
   unwrapModelCallResponse,
   type ModelCallResponse,
   type ModelUsage,
 } from './models/model-usage.js'
+export {
+  courseBudgetSchema,
+  reviewedCourseBudget,
+  singleCourseBudget,
+  type CourseBudget,
+} from './course-generation/course-budget.js'
 export {
   PLAN_GENERATION_LIMITS,
   PLAN_GENERATION_OUTPUT_SCHEMA_VERSION,
@@ -40,6 +47,10 @@ export {
   COURSE_GENERATION_OUTPUT_SCHEMA_VERSION,
   COURSE_GENERATION_PROMPT_VERSION,
   CONTINUOUS_COURSE_VERSIONS,
+  COMPACT_COURSE_VERSIONS,
+  requiresCourseContext,
+  COURSE_REVIEW_POLICY,
+  type CourseReviewPolicy,
   MAX_PREVIOUS_COURSES,
   MAX_EXAMPLE_LENGTH,
   MAX_TOTAL_EXAMPLE_LENGTH,
@@ -55,10 +66,14 @@ export {
   type CourseGenerationRequest,
   type CourseOutputDiagnostic,
 } from './course-generation/course-generation.js'
+export { CourseGenerationModelError } from './course-generation/langchain-course-model.js'
+export { LangChainCourseGenerator } from './course-generation/langchain-course-generator.js'
+export { LangChainCourseRepairer } from './course-generation/course-repair.js'
 export {
-  CourseGenerationModelError,
-  LangChainCourseGenerator,
-} from './course-generation/langchain-course-generator.js'
+  COURSE_REVIEW_PROMPT_VERSION,
+  LangChainCourseReviewer,
+  type CourseReview,
+} from './course-generation/course-review.js'
 export {
   COURSE_QUESTION_OUTPUT_SCHEMA_VERSION,
   COURSE_QUESTION_POLICIES,

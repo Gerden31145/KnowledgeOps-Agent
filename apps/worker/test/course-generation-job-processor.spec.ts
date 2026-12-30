@@ -1,4 +1,4 @@
-import { CourseGenerationModelError } from '@knowledgeops/agent-core'
+import { CourseGenerationModelError, singleCourseBudget } from '@knowledgeops/agent-core'
 import {
   validCourseGenerationRequest,
   validCourseLearningPackage,
@@ -17,6 +17,7 @@ function dependencies(
   const claimForExecution = vi.fn().mockResolvedValue({
     status: 'CLAIMED',
     run: {
+      budget: singleCourseBudget(),
       deadlineAt: new Date(Date.now() + 60_000),
       expectedVersion: 1,
       generationRunId,
@@ -33,7 +34,7 @@ function dependencies(
   )
   return {
     processor: new CourseGenerationJobProcessor(
-      { claimForExecution, recordFailure } as never,
+      { claimForExecution, recordFailure, saveAccounting: vi.fn() } as never,
       { generate },
       { execute } as never,
     ),
